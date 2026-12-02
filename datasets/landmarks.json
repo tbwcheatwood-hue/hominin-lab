@@ -1,0 +1,86 @@
+[
+  {
+    "name": "glabella",
+    "region": "frontal",
+    "bilateral": false,
+    "description": "The most anterior midline point on the frontal bone, between the superciliary arches and above nasion."
+  },
+  {
+    "name": "nasion",
+    "region": "nasal root",
+    "bilateral": false,
+    "description": "The midline point where the frontal and nasal bones meet."
+  },
+  {
+    "name": "bregma",
+    "region": "cranial vault",
+    "bilateral": false,
+    "description": "The midline junction of the coronal and sagittal sutures."
+  },
+  {
+    "name": "lambda",
+    "region": "cranial vault",
+    "bilateral": false,
+    "description": "The midline junction of the sagittal and lambdoid sutures."
+  },
+  {
+    "name": "inion",
+    "region": "occipital",
+    "bilateral": false,
+    "description": "The midline point on the external occipital protuberance. It is not automatically the same point as opisthocranion."
+  },
+  {
+    "name": "pterion",
+    "region": "lateral vault",
+    "bilateral": true,
+    "description": "The region where the frontal, parietal, sphenoid, and temporal bones approach one another on the lateral cranial wall."
+  },
+  {
+    "name": "asterion",
+    "region": "lateral vault",
+    "bilateral": true,
+    "description": "The junction of the lambdoid, parietomastoid, and occipitomastoid sutures."
+  },
+  {
+    "name": "orbitale",
+    "region": "orbit",
+    "bilateral": true,
+    "description": "The lowest point on the inferior orbital margin."
+  },
+  {
+    "name": "porion",
+    "region": "temporal",
+    "bilateral": true,
+    "description": "The uppermost point on the margin of the external acoustic meatus."
+  },
+  {
+    "name": "prosthion",
+    "region": "alveolar",
+    "bilateral": false,
+    "description": "The midline point on the most anterior aspect of the maxillary alveolar process, between the central incisors."
+  },
+  {
+    "name": "basion",
+    "region": "cranial base",
+    "bilateral": false,
+    "description": "The midline point on the anterior margin of the foramen magnum."
+  },
+  {
+    "name": "opisthion",
+    "region": "cranial base",
+    "bilateral": false,
+    "description": "The midline point on the posterior margin of the foramen magnum."
+  },
+  {
+    "name": "zygion",
+    "region": "zygomatic arch",
+    "bilateral": true,
+    "description": "The most lateral point on the zygomatic arch."
+  },
+  {
+    "name": "euryon",
+    "region": "cranial vault",
+    "bilateral": true,
+    "description": "The most lateral point on the cranial vault, used as an endpoint for maximum cranial breadth."
+  }
+]

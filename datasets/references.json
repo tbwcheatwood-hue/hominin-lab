@@ -1,0 +1,105 @@
+{
+  "documents": [
+    {
+      "id": "ref-brunet-2002",
+      "doc_type": "journal_article",
+      "title": "A new hominid from the Upper Miocene of Chad, Central Africa",
+      "authors": "Brunet, M. et al.",
+      "year": 2002,
+      "venue": "Nature 418:145–151",
+      "doi": "10.1038/nature00879",
+      "url": "https://doi.org/10.1038/nature00879",
+      "abstract": null,
+      "citation": "Brunet, M. et al. (2002). A new hominid from the Upper Miocene of Chad, Central Africa. Nature, 418, 145–151. https://doi.org/10.1038/nature00879",
+      "reliability_notes": "Bibliographic record only. The full text and abstract are not stored in this application."
+    },
+    {
+      "id": "ref-zollikofer-2005",
+      "doc_type": "journal_article",
+      "title": "Virtual cranial reconstruction of Sahelanthropus tchadensis",
+      "authors": "Zollikofer, C. P. E. et al.",
+      "year": 2005,
+      "venue": "Nature 434:755–759",
+      "doi": "10.1038/nature03397",
+      "url": "https://doi.org/10.1038/nature03397",
+      "abstract": null,
+      "citation": "Zollikofer, C. P. E. et al. (2005). Virtual cranial reconstruction of Sahelanthropus tchadensis. Nature, 434, 755–759. https://doi.org/10.1038/nature03397",
+      "reliability_notes": "Bibliographic record only. The endocranial range stored for TM 266 cites this paper's reported reconstruction and was not measured in Hominin Lab. Full text is not stored locally."
+    },
+    {
+      "id": "ref-lebatard-2008",
+      "doc_type": "journal_article",
+      "title": "Cosmogenic nuclide dating of Sahelanthropus tchadensis and Australopithecus bahrelghazali: Mio-Pliocene hominids from Chad",
+      "authors": "Lebatard, A.-E. et al.",
+      "year": 2008,
+      "venue": "Proceedings of the National Academy of Sciences",
+      "doi": null,
+      "url": null,
+      "abstract": null,
+      "citation": "Lebatard, A.-E. et al. (2008). Cosmogenic nuclide dating of Sahelanthropus tchadensis and Australopithecus bahrelghazali: Mio-Pliocene hominids from Chad. Proceedings of the National Academy of Sciences.",
+      "reliability_notes": "Bibliographic record only. DOI and page range were not stored because they were not rechecked for this build. Full text is not stored locally."
+    },
+    {
+      "id": "ref-johanson-taieb-1976",
+      "doc_type": "journal_article",
+      "title": "Plio-Pleistocene hominid discoveries in Hadar, Ethiopia",
+      "authors": "Johanson, D. C. & Taieb, M.",
+      "year": 1976,
+      "venue": "Nature 260:293–297",
+      "doi": null,
+      "url": null,
+      "abstract": null,
+      "citation": "Johanson, D. C. & Taieb, M. (1976). Plio-Pleistocene hominid discoveries in Hadar, Ethiopia. Nature, 260, 293–297.",
+      "reliability_notes": "Bibliographic record only. Full text is not stored locally."
+    },
+    {
+      "id": "ref-leakey-1974",
+      "doc_type": "journal_article",
+      "title": "Further evidence of Lower Pleistocene hominids from East Rudolf, North Kenya",
+      "authors": "Leakey, R. E. F.",
+      "year": 1974,
+      "venue": "Nature 248:653–656",
+      "doi": null,
+      "url": null,
+      "abstract": null,
+      "citation": "Leakey, R. E. F. (1974). Further evidence of Lower Pleistocene hominids from East Rudolf, North Kenya. Nature, 248, 653–656.",
+      "reliability_notes": "Bibliographic record only. Confirm the specimen-level correspondence with KNM-ER 1813 before citation. Full text is not stored locally."
+    },
+    {
+      "id": "ref-leakey-1976",
+      "doc_type": "journal_article",
+      "title": "New hominid fossils from the Koobi Fora formation in Northern Kenya",
+      "authors": "Leakey, R. E. F.",
+      "year": 1976,
+      "venue": "Nature 261:574–576",
+      "doi": null,
+      "url": null,
+      "abstract": null,
+      "citation": "Leakey, R. E. F. (1976). New hominid fossils from the Koobi Fora formation in Northern Kenya. Nature, 261, 574–576.",
+      "reliability_notes": "Bibliographic record only. This paper is the usual announcement associated with KNM-ER 3733. Confirm details against the article. Full text is not stored locally."
+    },
+    {
+      "id": "ref-holloway-2004",
+      "doc_type": "book",
+      "title": "The Human Fossil Record, Volume 3: Brain Endocasts — The Paleoneurological Evidence",
+      "authors": "Holloway, R. L., Broadfield, D. C. & Yuan, M. S.",
+      "year": 2004,
+      "venue": "Wiley-Liss",
+      "doi": null,
+      "url": null,
+      "abstract": null,
+      "citation": "Holloway, R. L., Broadfield, D. C. & Yuan, M. S. (2004). The Human Fossil Record, Volume 3: Brain Endocasts — The Paleoneurological Evidence. Wiley-Liss.",
+      "reliability_notes": "Bibliographic record only. Pages were not verified in this build. Capacity figures stored on specimens are flagged as published estimates and were not measured by this application. Full text is not stored locally."
+    }
+  ],
+  "links": [
+    {"id": "link-brunet-tm", "reference_id": "ref-brunet-2002", "specimen_id": "spec-tm266", "taxon_id": "taxon-sahelanthropus-tchadensis"},
+    {"id": "link-zolli-tm", "reference_id": "ref-zollikofer-2005", "specimen_id": "spec-tm266", "taxon_id": "taxon-sahelanthropus-tchadensis"},
+    {"id": "link-lebatard-tm", "reference_id": "ref-lebatard-2008", "specimen_id": "spec-tm266", "taxon_id": "taxon-sahelanthropus-tchadensis"},
+    {"id": "link-johanson-lucy", "reference_id": "ref-johanson-taieb-1976", "specimen_id": "spec-al288-1", "taxon_id": "taxon-australopithecus-afarensis"},
+    {"id": "link-leakey74-1813", "reference_id": "ref-leakey-1974", "specimen_id": "spec-knmer1813", "taxon_id": "taxon-homo-habilis"},
+    {"id": "link-leakey76-3733", "reference_id": "ref-leakey-1976", "specimen_id": "spec-knmer3733", "taxon_id": "taxon-homo-erectus"},
+    {"id": "link-holloway-1813", "reference_id": "ref-holloway-2004", "specimen_id": "spec-knmer1813", "taxon_id": "taxon-homo-habilis"},
+    {"id": "link-holloway-3733", "reference_id": "ref-holloway-2004", "specimen_id": "spec-knmer3733", "taxon_id": "taxon-homo-erectus"}
+  ]
+}

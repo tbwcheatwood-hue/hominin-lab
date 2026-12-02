@@ -1,0 +1,234 @@
+{
+  "taxa": [
+    {
+      "id": "taxon-hominidae",
+      "scientific_name": "Hominidae",
+      "common_name": "Great apes and humans",
+      "rank": "family",
+      "parent_id": null,
+      "distribution": null,
+      "description": "Family-level taxonomic context used so the diagrams can show rank membership separately from ancestry.",
+      "uncertainty_notes": "Family membership of the earliest proposed hominins is part of the same debate as their hominin status."
+    },
+    {
+      "id": "taxon-hominini",
+      "scientific_name": "Hominini",
+      "common_name": "Hominins",
+      "rank": "tribe",
+      "parent_id": "taxon-hominidae",
+      "distribution": "Africa and, later, Eurasia",
+      "description": "The tribe used here for humans and their extinct relatives closer to humans than to chimpanzees. Rank boundaries differ among authors.",
+      "uncertainty_notes": "Some authors use Hominina or another rank for the same cluster of species. Sahelanthropus is not universally included."
+    },
+    {
+      "id": "taxon-australopithecus",
+      "scientific_name": "Australopithecus",
+      "common_name": "Australopiths",
+      "rank": "genus",
+      "parent_id": "taxon-hominini",
+      "distribution": "Eastern and southern Africa",
+      "description": "A genus of Pliocene and earliest Pleistocene hominins. It is a taxonomic group, not a single ancestor.",
+      "uncertainty_notes": "The genus may not be a single clade. Which species belong in Australopithecus rather than Paranthropus or Homo is debated."
+    },
+    {
+      "id": "taxon-homo",
+      "scientific_name": "Homo",
+      "common_name": "Homo",
+      "rank": "genus",
+      "parent_id": "taxon-hominini",
+      "distribution": "Africa, then Eurasia and later other continents",
+      "description": "The genus that includes modern humans and several extinct species.",
+      "uncertainty_notes": "The earliest membership of the genus, especially Homo habilis, is contested."
+    },
+    {
+      "id": "taxon-sahelanthropus-tchadensis",
+      "scientific_name": "Sahelanthropus tchadensis",
+      "common_name": "Sahelanthropus",
+      "rank": "species",
+      "parent_id": "taxon-hominini",
+      "distribution": "Toros-Menalla, Chad",
+      "description": "A late Miocene species known principally from cranial remains at Toros-Menalla, including the cranium TM 266-01-060-1.",
+      "uncertainty_notes": "Whether Sahelanthropus is a hominin, and whether it shows habitual bipedalism, remains disputed. It is not an established ancestor of later hominins."
+    },
+    {
+      "id": "taxon-australopithecus-afarensis",
+      "scientific_name": "Australopithecus afarensis",
+      "common_name": "A. afarensis",
+      "rank": "species",
+      "parent_id": "taxon-australopithecus",
+      "distribution": "Afar region of Ethiopia, and sites in Tanzania and possibly Kenya",
+      "description": "A Pliocene australopith species. AL 288-1 (Lucy) is a partial skeleton and is not a complete cranium.",
+      "uncertainty_notes": "Often discussed near the ancestry of Homo, but a direct ancestor-descendant relationship is not established."
+    },
+    {
+      "id": "taxon-homo-habilis",
+      "scientific_name": "Homo habilis",
+      "common_name": "H. habilis",
+      "rank": "species",
+      "parent_id": "taxon-homo",
+      "distribution": "Eastern Africa, especially Olduvai Gorge and Koobi Fora",
+      "description": "An early species assigned by many authors to Homo. KNM-ER 1813 is one cranium in a variable sample that also includes specimens such as KNM-ER 1470.",
+      "uncertainty_notes": "Some workers prefer Australopithecus habilis. KNM-ER 1813 should not be treated as interchangeable with larger crania assigned to early Homo."
+    },
+    {
+      "id": "taxon-homo-erectus",
+      "scientific_name": "Homo erectus",
+      "common_name": "H. erectus",
+      "rank": "species",
+      "parent_id": "taxon-homo",
+      "distribution": "Africa and Eurasia, with the geographic and temporal limits depending on which fossils are included",
+      "description": "A long-lived species of Homo, used here in a broad sense that includes the Koobi Fora cranium KNM-ER 3733.",
+      "uncertainty_notes": "Some authors place African fossils, including KNM-ER 3733, in Homo ergaster and restrict Homo erectus to Asia. Direct ancestry to Neanderthals or modern humans is a hypothesis, not a stored fact."
+    },
+    {
+      "id": "taxon-homo-neanderthalensis",
+      "scientific_name": "Homo neanderthalensis",
+      "common_name": "Neanderthal",
+      "rank": "species",
+      "parent_id": "taxon-homo",
+      "distribution": "Europe and western and central Asia",
+      "description": "A Late Pleistocene human species. La Ferrassie 1 is an adult skeleton that includes a well-preserved cranium.",
+      "uncertainty_notes": "Widely understood as a sister lineage to Homo sapiens, with evidence of interbreeding. Not a direct ancestor of all modern humans. Some authors rank Neanderthals as Homo sapiens neanderthalensis."
+    },
+    {
+      "id": "taxon-homo-sapiens",
+      "scientific_name": "Homo sapiens",
+      "common_name": "Modern human",
+      "rank": "species",
+      "parent_id": "taxon-homo",
+      "distribution": "Global in the recent past",
+      "description": "Included as taxonomic context for relationship diagrams. No modern human specimen or mesh is bundled.",
+      "uncertainty_notes": "No cranial specimen is shipped with this application. Do not treat the empty entry as a comparative scan."
+    }
+  ],
+  "ranges": [
+    {
+      "id": "range-sahel",
+      "taxon_id": "taxon-sahelanthropus-tchadensis",
+      "min_ma": 6.8,
+      "max_ma": 7.2,
+      "basis": "published_range",
+      "notes": "Documented geological window for the Toros-Menalla material, often cited from cosmogenic-nuclide dating. This is not proof that the species existed only inside these bounds."
+    },
+    {
+      "id": "range-afarensis",
+      "taxon_id": "taxon-australopithecus-afarensis",
+      "min_ma": 2.9,
+      "max_ma": 3.9,
+      "basis": "published_range",
+      "notes": "Approximate species range used for the timeline. Individual specimens, including AL 288-1, have narrower contexts."
+    },
+    {
+      "id": "range-habilis",
+      "taxon_id": "taxon-homo-habilis",
+      "min_ma": 1.4,
+      "max_ma": 2.3,
+      "basis": "published_range",
+      "notes": "Approximate range for fossils commonly assigned to Homo habilis. The contents of the species are debated, so the range moves if specimens are reassigned."
+    },
+    {
+      "id": "range-erectus",
+      "taxon_id": "taxon-homo-erectus",
+      "min_ma": 0.1,
+      "max_ma": 1.9,
+      "basis": "published_range",
+      "notes": "A broad species window. Late Javan dates and the ergaster/erectus split are disputed, so the young end of this bar is uncertain."
+    },
+    {
+      "id": "range-neanderthal",
+      "taxon_id": "taxon-homo-neanderthalensis",
+      "min_ma": 0.04,
+      "max_ma": 0.4,
+      "basis": "published_range",
+      "notes": "Approximate species range from earlier Neanderthals to the last dated occurrences. Individual sites, including La Ferrassie, are narrower and have been revised."
+    }
+  ],
+  "periods": [
+    {"id": "period-late-miocene", "name": "Late Miocene", "min_ma": 5.333, "max_ma": 7.25, "parent_id": null},
+    {"id": "period-pliocene", "name": "Pliocene", "min_ma": 2.58, "max_ma": 5.333, "parent_id": null},
+    {"id": "period-pleistocene", "name": "Pleistocene", "min_ma": 0.0117, "max_ma": 2.58, "parent_id": null},
+    {"id": "period-early-pleistocene", "name": "Early Pleistocene", "min_ma": 0.774, "max_ma": 2.58, "parent_id": "period-pleistocene"},
+    {"id": "period-middle-pleistocene", "name": "Middle Pleistocene", "min_ma": 0.129, "max_ma": 0.774, "parent_id": "period-pleistocene"},
+    {"id": "period-late-pleistocene", "name": "Late Pleistocene", "min_ma": 0.0117, "max_ma": 0.129, "parent_id": "period-pleistocene"},
+    {"id": "period-holocene", "name": "Holocene", "min_ma": 0.0, "max_ma": 0.0117, "parent_id": null}
+  ],
+  "relationships": [
+    {"id": "tax-1", "hypothesis_set": "taxonomic_classification", "source_taxon_id": "taxon-hominidae", "target_taxon_id": "taxon-hominini", "relationship_type": "taxonomic_classification", "confidence": "rank_convention", "notes": "Tribe placed in Hominidae for display. This edge is rank membership, not descent."},
+    {"id": "tax-2", "hypothesis_set": "taxonomic_classification", "source_taxon_id": "taxon-hominini", "target_taxon_id": "taxon-australopithecus", "relationship_type": "taxonomic_classification", "confidence": "rank_convention", "notes": "Genus placed in Hominini. Not an ancestor-descendant statement."},
+    {"id": "tax-3", "hypothesis_set": "taxonomic_classification", "source_taxon_id": "taxon-hominini", "target_taxon_id": "taxon-homo", "relationship_type": "taxonomic_classification", "confidence": "rank_convention", "notes": "Genus placed in Hominini. Not an ancestor-descendant statement."},
+    {"id": "tax-4", "hypothesis_set": "taxonomic_classification", "source_taxon_id": "taxon-australopithecus", "target_taxon_id": "taxon-australopithecus-afarensis", "relationship_type": "taxonomic_classification", "confidence": "widely_used", "notes": "Species placed in Australopithecus."},
+    {"id": "tax-5", "hypothesis_set": "taxonomic_classification", "source_taxon_id": "taxon-homo", "target_taxon_id": "taxon-homo-habilis", "relationship_type": "debated", "confidence": "contested_rank", "notes": "Many classifications put this species in Homo. Others place it in Australopithecus. The edge is not ancestry."},
+    {"id": "tax-6", "hypothesis_set": "taxonomic_classification", "source_taxon_id": "taxon-homo", "target_taxon_id": "taxon-homo-erectus", "relationship_type": "taxonomic_classification", "confidence": "widely_used", "notes": "Species placed in Homo. African specimens are sometimes separated as Homo ergaster."},
+    {"id": "tax-7", "hypothesis_set": "taxonomic_classification", "source_taxon_id": "taxon-homo", "target_taxon_id": "taxon-homo-neanderthalensis", "relationship_type": "taxonomic_classification", "confidence": "widely_used", "notes": "Species placed in Homo. Some authors use a subspecies rank inside Homo sapiens."},
+    {"id": "tax-8", "hypothesis_set": "taxonomic_classification", "source_taxon_id": "taxon-homo", "target_taxon_id": "taxon-homo-sapiens", "relationship_type": "taxonomic_classification", "confidence": "established", "notes": "Rank membership of modern humans. No specimen is bundled."},
+    {"id": "tax-9", "hypothesis_set": "taxonomic_classification", "source_taxon_id": "taxon-hominini", "target_taxon_id": "taxon-sahelanthropus-tchadensis", "relationship_type": "debated", "confidence": "contested", "notes": "Proposed hominin. Some analyses exclude it from the hominin clade. Not a demonstrated ancestor."},
+
+    {"id": "hyp-1", "hypothesis_set": "branching_hypothesis", "source_taxon_id": "taxon-sahelanthropus-tchadensis", "target_taxon_id": "taxon-hominini", "relationship_type": "speculative_ancestry", "confidence": "speculative", "notes": "Sometimes drawn near the base of the hominin lineage. A direct ancestral role is not established, and the hominin status of the species is itself disputed."},
+    {"id": "hyp-2", "hypothesis_set": "branching_hypothesis", "source_taxon_id": "taxon-australopithecus-afarensis", "target_taxon_id": "taxon-homo", "relationship_type": "speculative_ancestry", "confidence": "speculative", "notes": "Often discussed as close to the origin of Homo. Not an established direct ancestor of any species in this library."},
+    {"id": "hyp-3", "hypothesis_set": "branching_hypothesis", "source_taxon_id": "taxon-homo-habilis", "target_taxon_id": "taxon-homo-erectus", "relationship_type": "debated", "confidence": "disputed", "notes": "Some workers treat Homo habilis as ancestral or sister to later Homo. Others remove it from Homo. This is not a confirmed ancestor-descendant link."},
+    {"id": "hyp-4", "hypothesis_set": "branching_hypothesis", "source_taxon_id": "taxon-homo-erectus", "target_taxon_id": "taxon-homo-sapiens", "relationship_type": "debated", "confidence": "disputed", "notes": "African populations sometimes called Homo ergaster are often placed near the ancestry of later Homo. A direct line from KNM-ER 3733, or from Homo erectus as a whole, to Homo sapiens is not established."},
+    {"id": "hyp-5", "hypothesis_set": "branching_hypothesis", "source_taxon_id": "taxon-homo-erectus", "target_taxon_id": "taxon-homo-neanderthalensis", "relationship_type": "debated", "confidence": "disputed", "notes": "Neanderthal ancestry is usually traced through later Middle Pleistocene populations, not directly to the Koobi Fora cranium. The edge records a debated deeper relationship."},
+    {"id": "hyp-6", "hypothesis_set": "branching_hypothesis", "source_taxon_id": "taxon-homo-sapiens", "target_taxon_id": "taxon-homo-neanderthalensis", "relationship_type": "supported_hypothesis", "confidence": "supported", "notes": "Sister lineages within Homo, with genetic evidence of interbreeding. The direction of the edge is not ancestry. Their last common ancestor is not a specimen in this library."},
+
+    {"id": "alt-1", "hypothesis_set": "alternative_exclusions", "source_taxon_id": "taxon-australopithecus", "target_taxon_id": "taxon-homo-habilis", "relationship_type": "debated", "confidence": "alternative", "notes": "Alternative classification that places habilis in Australopithecus rather than Homo."},
+    {"id": "alt-2", "hypothesis_set": "alternative_exclusions", "source_taxon_id": "taxon-homo-sapiens", "target_taxon_id": "taxon-homo-neanderthalensis", "relationship_type": "supported_hypothesis", "confidence": "supported", "notes": "The sister relationship is retained in this alternative view. Sahelanthropus is intentionally left unconnected because this view does not treat it as a hominin."},
+    {"id": "alt-3", "hypothesis_set": "alternative_exclusions", "source_taxon_id": "taxon-homo", "target_taxon_id": "taxon-homo-erectus", "relationship_type": "taxonomic_classification", "confidence": "widely_used", "notes": "Homo erectus remains inside Homo in this alternative. Ancestry is not implied."},
+    {"id": "alt-4", "hypothesis_set": "alternative_exclusions", "source_taxon_id": "taxon-homo", "target_taxon_id": "taxon-homo-sapiens", "relationship_type": "taxonomic_classification", "confidence": "established", "notes": "Rank membership only."},
+    {"id": "alt-5", "hypothesis_set": "alternative_exclusions", "source_taxon_id": "taxon-australopithecus", "target_taxon_id": "taxon-australopithecus-afarensis", "relationship_type": "taxonomic_classification", "confidence": "widely_used", "notes": "No ancestor arrow is drawn from afarensis to Homo in this alternative view."}
+  ],
+  "views": [
+    {
+      "id": "taxonomic_classification",
+      "title": "Taxonomic classification",
+      "disclaimer": "This diagram shows a classification used for navigation. Lines mean rank membership or a contested placement. They do not mean that one fossil is the ancestor of another.",
+      "layout_json": {
+        "nodes": [
+          {"taxon_id": "taxon-hominidae", "x": 50, "y": 6},
+          {"taxon_id": "taxon-hominini", "x": 50, "y": 22},
+          {"taxon_id": "taxon-sahelanthropus-tchadensis", "x": 12, "y": 42},
+          {"taxon_id": "taxon-australopithecus", "x": 36, "y": 42},
+          {"taxon_id": "taxon-homo", "x": 70, "y": 42},
+          {"taxon_id": "taxon-australopithecus-afarensis", "x": 36, "y": 68},
+          {"taxon_id": "taxon-homo-habilis", "x": 54, "y": 64},
+          {"taxon_id": "taxon-homo-erectus", "x": 70, "y": 64},
+          {"taxon_id": "taxon-homo-sapiens", "x": 62, "y": 86},
+          {"taxon_id": "taxon-homo-neanderthalensis", "x": 84, "y": 86}
+        ]
+      }
+    },
+    {
+      "id": "branching_hypothesis",
+      "title": "One branching hypothesis",
+      "disclaimer": "One way published discussions are sometimes drawn. Dotted and dashed links are not established ancestor-descendant facts. A single consensus tree is not stored.",
+      "layout_json": {
+        "nodes": [
+          {"taxon_id": "taxon-sahelanthropus-tchadensis", "x": 16, "y": 18},
+          {"taxon_id": "taxon-hominini", "x": 38, "y": 18},
+          {"taxon_id": "taxon-australopithecus-afarensis", "x": 30, "y": 42},
+          {"taxon_id": "taxon-homo", "x": 52, "y": 42},
+          {"taxon_id": "taxon-homo-habilis", "x": 28, "y": 66},
+          {"taxon_id": "taxon-homo-erectus", "x": 52, "y": 66},
+          {"taxon_id": "taxon-homo-sapiens", "x": 44, "y": 88},
+          {"taxon_id": "taxon-homo-neanderthalensis", "x": 70, "y": 88}
+        ]
+      }
+    },
+    {
+      "id": "alternative_exclusions",
+      "title": "Alternative exclusions",
+      "disclaimer": "An alternative reading: Sahelanthropus is left outside the hominin connections, and Homo habilis is grouped with Australopithecus. This is a competing interpretation, not a correction of the other views.",
+      "layout_json": {
+        "nodes": [
+          {"taxon_id": "taxon-sahelanthropus-tchadensis", "x": 10, "y": 18},
+          {"taxon_id": "taxon-australopithecus", "x": 34, "y": 28},
+          {"taxon_id": "taxon-australopithecus-afarensis", "x": 22, "y": 58},
+          {"taxon_id": "taxon-homo-habilis", "x": 46, "y": 58},
+          {"taxon_id": "taxon-homo", "x": 72, "y": 28},
+          {"taxon_id": "taxon-homo-erectus", "x": 64, "y": 58},
+          {"taxon_id": "taxon-homo-sapiens", "x": 64, "y": 84},
+          {"taxon_id": "taxon-homo-neanderthalensis", "x": 86, "y": 84}
+        ]
+      }
+    }
+  ]
+}

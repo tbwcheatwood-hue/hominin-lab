@@ -1,0 +1,300 @@
+use std::fs;
+use std::path::Path;
+
+use serde_json::json;
+
+use crate::db::Db;
+use crate::models::SpecimenDto;
+use crate::paths::AppPaths;
+use crate::security;
+use crate::util::AppResult;
+
+pub fn write_text(paths: &AppPaths, destination: &Path, text: &str) -> AppResult<String> {
+    let full = security::assert_export_path(destination, paths)?;
+    fs::write(&full, text).map_err(|err| format!("Could not write the export: {err}"))?;
+    Ok(full.display().to_string())
+}
+
+pub fn write_bytes(paths: &AppPaths, destination: &Path, bytes: &[u8], modified: bool, confirmed: bool) -> AppResult<String> {
+    if modified && !confirmed {
+        return Err(
+            "This export changes scale, alignment, or processing. Confirm that explicit warning before writing the file."
+                .into(),
+        );
+    }
+    let full = security::assert_export_path(destination, paths)?;
+    fs::write(&full, bytes).map_err(|err| format!("Could not write the export: {err}"))?;
+    Ok(full.display().to_string())
+}
+
+pub fn specimen_json(db: &Db, paths: &AppPaths, specimen_id: &str, destination: &Path) -> AppResult<String> {
+    let specimen = db.specimen(paths, specimen_id)?;
+    let text = serde_json::to_string_pretty(&json!({
+        "record": specimen,
+        "notice": "Null values were unknown or intentionally unstored. Schematic meshes are not fossil scans."
+    }))
+    .map_err(|err| err.to_string())?;
+    write_text(paths, destination, &text)
+}
+
+pub fn measurements_csv(db: &Db, paths: &AppPaths, specimen_id: &str, destination: &Path) -> AppResult<String> {
+    let specimen = db.specimen(paths, specimen_id)?;
+    let mut lines = vec!["name,kind,value,unit,basis,notes,points".to_string()];
+    for measurement in &specimen.measurements {
+        lines.push(format!(
+            "{},{},{},{},{},{},{}",
+            cell(&measurement.name),
+            cell(&measurement.kind),
+            measurement.value.map(|value| value.to_string()).unwrap_or_default(),
+            cell(&measurement.unit),
+            cell(&measurement.basis),
+            cell(measurement.notes.as_deref().unwrap_or("")),
+            cell(&measurement.points.to_string())
+        ));
+    }
+    write_text(paths, destination, &lines.join("\n"))
+}
+
+pub fn landmarks_csv(db: &Db, paths: &AppPaths, specimen_id: &str, destination: &Path) -> AppResult<String> {
+    let specimen = db.specimen(paths, specimen_id)?;
+    let mut lines = vec!["name,side,x_mm,y_mm,z_mm,placement_method,confidence,reference_note".to_string()];
+    for landmark in &specimen.landmarks {
+        lines.push(format!(
+            "{},{},{},{},{},{},{},{}",
+            cell(&landmark.name),
+            cell(&landmark.side),
+            landmark.x.map(|value| value.to_string()).unwrap_or_default(),
+            landmark.y.map(|value| value.to_string()).unwrap_or_default(),
+            landmark.z.map(|value| value.to_string()).unwrap_or_default(),
+            cell(&landmark.placement_method),
+            cell(landmark.confidence.as_deref().unwrap_or("")),
+            cell(landmark.reference_note.as_deref().unwrap_or(""))
+        ));
+    }
+    write_text(paths, destination, &lines.join("\n"))
+}
+
+pub fn references_csv(db: &Db, paths: &AppPaths, destination: &Path) -> AppResult<String> {
+    let references = db.references(paths)?;
+    let mut lines = vec!["title,authors,year,venue,doi,text_status,has_full_text,citation".to_string()];
+    for reference in references {
+        lines.push(format!(
+            "{},{},{},{},{},{},{},{}",
+            cell(&reference.title),
+            cell(reference.authors.as_deref().unwrap_or("")),
+            reference.year.map(|year| year.to_string()).unwrap_or_default(),
+            cell(reference.venue.as_deref().unwrap_or("")),
+            cell(reference.doi.as_deref().unwrap_or("")),
+            cell(&reference.text_status),
+            reference.has_full_text,
+            cell(reference.citation.as_deref().unwrap_or(""))
+        ));
+    }
+    write_text(paths, destination, &lines.join("\n"))
+}
+
+pub fn copy_mesh(db: &Db, paths: &AppPaths, mesh_id: &str, destination: &Path) -> AppResult<String> {
+    let specimens = db.specimens(paths)?;
+    let mesh = specimens
+        .iter()
+        .flat_map(|specimen| specimen.meshes.iter())
+        .find(|mesh| mesh.id == mesh_id)
+        .ok_or_else(|| "That mesh is not in the library.".to_string())?;
+    let bytes = fs::read(&mesh.absolute_path).map_err(|err| format!("Could not read the archived mesh: {err}"))?;
+    write_bytes(paths, destination, &bytes, false, true)
+}
+
+pub fn report_pdf(db: &Db, paths: &AppPaths, specimen_id: &str, destination: &Path) -> AppResult<String> {
+    let specimen = db.specimen(paths, specimen_id)?;
+    let bytes = pdf_bytes(&report_lines(&specimen));
+    write_bytes(paths, destination, &bytes, false, true)
+}
+
+fn report_lines(specimen: &SpecimenDto) -> Vec<String> {
+    let mut lines = vec![
+        "Hominin Lab specimen report".into(),
+        "Values left blank were not stored. Published estimates were not measured by this application.".into(),
+        String::new(),
+        format!("Taxon: {}", specimen.taxon),
+        format!("Specimen: {}", specimen.specimen_code.as_deref().unwrap_or("—")),
+        format!("Type: {}", specimen.specimen_type),
+        format!(
+            "Age (Ma): {} to {} [{}]",
+            fmt_opt(specimen.age_min_ma),
+            fmt_opt(specimen.age_max_ma),
+            specimen.age_basis
+        ),
+        format!("Age notes: {}", specimen.age_notes.as_deref().unwrap_or("None stored.")),
+        format!(
+            "Cranial capacity (cm3): estimate {} range {}-{} [{}]",
+            fmt_opt(specimen.cranial_capacity_specimen),
+            fmt_opt(specimen.cranial_capacity_min),
+            fmt_opt(specimen.cranial_capacity_max),
+            specimen.cranial_capacity_basis
+        ),
+        format!(
+            "Capacity notes: {}",
+            specimen.cranial_capacity_notes.as_deref().unwrap_or("None stored.")
+        ),
+        format!(
+            "Mesh role: {}",
+            specimen
+                .meshes
+                .iter()
+                .find(|mesh| mesh.active)
+                .map(|mesh| mesh.role.as_str())
+                .unwrap_or("no mesh")
+        ),
+        String::new(),
+        "Measurements".into(),
+    ];
+    if specimen.measurements.is_empty() {
+        lines.push("No measurements have been saved.".into());
+    }
+    for measurement in &specimen.measurements {
+        lines.push(format!(
+            "- {} = {} {} ({}, {})",
+            measurement.name,
+            fmt_opt(measurement.value),
+            measurement.unit,
+            measurement.kind,
+            measurement.basis
+        ));
+    }
+    lines.push(String::new());
+    lines.push("Certainty".into());
+    lines.push(specimen.certainty_notes.clone().unwrap_or_else(|| "None stored.".into()));
+    lines
+}
+
+fn fmt_opt(value: Option<f64>) -> String {
+    value.map(|item| format!("{item}")).unwrap_or_else(|| "not stored".into())
+}
+
+fn cell(value: &str) -> String {
+    let escaped = value.replace('"', "\"\"");
+    format!("\"{escaped}\"")
+}
+
+pub fn pdf_bytes(lines: &[String]) -> Vec<u8> {
+    let mut pages: Vec<String> = Vec::new();
+    let mut current: Vec<String> = Vec::new();
+    for line in lines {
+        let wrapped = wrap_ascii(line, 95);
+        for part in wrapped {
+            if current.len() == 46 {
+                pages.push(current.join("\n"));
+                current = Vec::new();
+            }
+            current.push(part);
+        }
+    }
+    if current.is_empty() {
+        current.push(String::new());
+    }
+    pages.push(current.join("\n"));
+    let mut objects: Vec<Vec<u8>> = Vec::new();
+    objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
+    let mut page_refs = Vec::new();
+    let mut page_objects = Vec::new();
+    let mut content_objects = Vec::new();
+    for (index, page) in pages.iter().enumerate() {
+        let content_id = 4 + index * 2;
+        let page_id = 3 + index * 2;
+        page_refs.push(format!("{page_id} 0 R"));
+        let stream = pdf_stream(page);
+        content_objects.push((content_id, stream));
+        page_objects.push((
+            page_id,
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {content_id} 0 R /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>"
+            ),
+        ));
+    }
+    let kids = page_refs.join(" ");
+    objects.push(format!("<< /Type /Pages /Count {} /Kids [{kids}] >>", pages.len()).into_bytes());
+    let mut ordered: Vec<Vec<u8>> = vec![objects[0].clone(), objects[1].clone()];
+    let mut extras = Vec::new();
+    for ((page_id, page), (content_id, content)) in page_objects.into_iter().zip(content_objects.into_iter()) {
+        extras.push((page_id, page.into_bytes()));
+        extras.push((content_id, content));
+    }
+    extras.sort_by_key(|item| item.0);
+    for (_id, bytes) in extras {
+        ordered.push(bytes);
+    }
+    let mut output = b"%PDF-1.4\n".to_vec();
+    let mut offsets = vec![0];
+    for (index, object) in ordered.iter().enumerate() {
+        offsets.push(output.len());
+        output.extend(format!("{} 0 obj\n", index + 1).bytes());
+        output.extend(object);
+        output.extend(b"\nendobj\n");
+    }
+    let xref = output.len();
+    output.extend(format!("xref\n0 {}\n", ordered.len() + 1).bytes());
+    output.extend(b"0000000000 65535 f \n");
+    for offset in offsets.iter().skip(1) {
+        output.extend(format!("{offset:010} 00000 n \n").bytes());
+    }
+    output.extend(
+        format!(
+            "trailer << /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF",
+            ordered.len() + 1
+        )
+        .bytes(),
+    );
+    output
+}
+
+fn pdf_stream(page: &str) -> Vec<u8> {
+    let mut body = String::from("BT /F1 10 Tf 54 750 Td 14 TL\n");
+    for line in page.split('\n') {
+        body.push_str(&format!("({}) Tj T*\n", pdf_escape(line)));
+    }
+    body.push_str("ET");
+    format!("<< /Length {} >>\nstream\n{body}\nendstream", body.len()).into_bytes()
+}
+
+fn pdf_escape(text: &str) -> String {
+    text.chars()
+        .map(|ch| match ch {
+            '\\' | '(' | ')' => format!("\\{ch}"),
+            ch if ch.is_ascii() => ch.to_string(),
+            _ => "?".into(),
+        })
+        .collect()
+}
+
+fn wrap_ascii(text: &str, width: usize) -> Vec<String> {
+    if text.is_empty() {
+        return vec![String::new()];
+    }
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for word in text.split_whitespace() {
+        if current.len() + word.len() + 1 > width && !current.is_empty() {
+            lines.push(std::mem::take(&mut current));
+        }
+        if !current.is_empty() {
+            current.push(' ');
+        }
+        current.push_str(word);
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pdf_starts_with_header() {
+        let bytes = pdf_bytes(&["Hominin Lab".into(), "Sahelanthropus tchadensis".into()]);
+        assert!(bytes.starts_with(b"%PDF-1.4"));
+        assert!(bytes.windows(5).any(|window| window == b"%%EOF"));
+    }
+}
