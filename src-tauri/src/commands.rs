@@ -5,7 +5,7 @@ use std::sync::MutexGuard;
 use base64::Engine;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio_util::sync::CancellationToken;
 
 use crate::ai;
@@ -261,17 +261,24 @@ pub fn send_message(app: AppHandle, state: State<AppState>, mut request: ChatReq
     };
     request.conversation_id = Some(id.clone());
     let token = CancellationToken::new();
-    state
-        .cancel
-        .lock()
-        .unwrap_or_else(|err| err.into_inner())
-        .insert(id.clone(), token.clone());
+    {
+        let mut map = state.cancel.lock().unwrap_or_else(|err| err.into_inner());
+        if let Some(previous) = map.insert(id.clone(), token.clone()) {
+            previous.cancel();
+        }
+    }
     let http = state.http.clone();
     let viewer = state.viewer.lock().unwrap_or_else(|err| err.into_inner()).clone();
     let emit_id = id.clone();
+    let cleanup_token = token.clone();
     tauri::async_runtime::spawn(async move {
         if let Err(err) = ai::converse(app.clone(), &http, &viewer, request, token).await {
             let _ = app.emit("ai-error", json!({"conversationId": emit_id, "message": err}));
+        }
+        let app_state = app.state::<AppState>();
+        let mut map = app_state.cancel.lock().unwrap_or_else(|err| err.into_inner());
+        if map.get(&emit_id).is_some_and(|current| current.is_cancelled() == cleanup_token.is_cancelled()) {
+            map.remove(&emit_id);
         }
     });
     Ok(id)
@@ -287,6 +294,9 @@ pub fn cancel_generation(state: State<AppState>, id: String) -> AppResult<()> {
 
 #[tauri::command]
 pub fn set_setting(state: State<AppState>, key: String, value: Value) -> AppResult<()> {
+    if value.to_string().len() > 100_000 {
+        return Err("Setting value is too large.".into());
+    }
     lock(&state).set_setting(&key, &value)
 }
 
@@ -295,7 +305,7 @@ pub fn backup_database(state: State<AppState>) -> AppResult<String> {
     let db = lock(&state);
     let dest = state.paths.backups().join(format!(
         "hominin_lab-{}.db",
-        crate::util::now().replace(':', "-")
+        crate::util::file_stamp()
     ));
     db.backup_to(&dest)?;
     Ok(dest.display().to_string())

@@ -46,6 +46,21 @@ pub(crate) fn generalized_procrustes(
     if specimen_ids.len() > 48 {
         return Err("This build analyzes at most 48 specimens at once.".into());
     }
+    {
+        let mut seen = std::collections::HashSet::new();
+        for id in specimen_ids {
+            if !seen.insert(id) {
+                return Err("Select each specimen only once for Procrustes analysis.".into());
+            }
+        }
+    }
+    for config in configurations {
+        for placed in config {
+            for value in placed.point {
+                finite(value, "Landmark coordinate")?;
+            }
+        }
+    }
     let mut keys: Vec<String> = configurations
         .iter()
         .flat_map(|config| config.iter().map(|point| point.key.clone()))
@@ -91,12 +106,14 @@ pub(crate) fn generalized_procrustes(
         .zip(sizes.iter())
         .map(|(points, size)| normalize(points, *size))
         .collect::<AppResult<Vec<_>>>()?;
-    let mut consensus = average(&aligned)?;
+    // Start from the first normalized configuration as the initial reference so
+    // opposite/180-degree rotated configurations cannot cancel out in the initial mean.
+    let mut consensus = aligned[0].clone();
     let mut converged = false;
     let mut iterations = 0;
     for step in 1..=max_iterations {
         iterations = step;
-        let mut next = Vec::new();
+        let mut next = Vec::with_capacity(aligned.len());
         for shape in &aligned {
             let fit = geometry::align("kabsch", shape, &consensus, false)?;
             let moved = shape
@@ -323,19 +340,90 @@ pub fn slide_along_curve(current: [f64; 3], target: [f64; 3], curve: &[[f64; 3]]
     if curve.len() < 2 {
         return Err("A sliding curve needs at least two points.".into());
     }
+    for value in current {
+        finite(value, "Landmark coordinate")?;
+    }
+    for value in target {
+        finite(value, "Target coordinate")?;
+    }
     for point in curve {
         for value in point {
             finite(*value, "Curve point")?;
         }
     }
-    let mut position = nearest_on_curve(current, curve);
-    for _ in 0..12 {
-        let (segment, tangent) = local_tangent(position, curve)?;
-        let residual = [target[0] - position[0], target[1] - position[1], target[2] - position[2]];
-        let step = residual[0] * tangent[0] + residual[1] * tangent[1] + residual[2] * tangent[2];
-        position = point_on_segment(segment.0, segment.1, project_parameter(position, segment.0, segment.1) + step / segment_length(segment.0, segment.1));
+    let lengths: Vec<f64> = curve
+        .windows(2)
+        .map(|seg| segment_length(seg[0], seg[1]))
+        .collect();
+    if lengths.iter().any(|len| *len < 1e-8) {
+        return Err("The sliding curve has a zero-length segment.".into());
     }
-    Ok(nearest_on_curve(position, curve))
+    let (mut seg_idx, mut t) = nearest_segment_param(current, curve);
+    let last_seg = lengths.len() - 1;
+    for _ in 0..24 {
+        let start = curve[seg_idx];
+        let end = curve[seg_idx + 1];
+        let len = lengths[seg_idx];
+        let position = point_on_segment(start, end, t);
+        let tangent = [
+            (end[0] - start[0]) / len,
+            (end[1] - start[1]) / len,
+            (end[2] - start[2]) / len,
+        ];
+        let residual = [
+            target[0] - position[0],
+            target[1] - position[1],
+            target[2] - position[2],
+        ];
+        let mut step = residual[0] * tangent[0] + residual[1] * tangent[1] + residual[2] * tangent[2];
+        if step.abs() < 1e-7 {
+            break;
+        }
+        // Walk along the piecewise-linear curve across segment joints instead of sticking at vertices.
+        let mut moved = false;
+        while step > 1e-9 {
+            let remaining = (1.0 - t) * lengths[seg_idx];
+            if step <= remaining {
+                t += step / lengths[seg_idx];
+                moved = true;
+                break;
+            }
+            if seg_idx == last_seg {
+                if (1.0 - t) > 1e-9 {
+                    moved = true;
+                }
+                t = 1.0;
+                break;
+            }
+            step -= remaining;
+            seg_idx += 1;
+            t = 0.0;
+            moved = true;
+        }
+        while step < -1e-9 {
+            let remaining = t * lengths[seg_idx];
+            if -step <= remaining {
+                t += step / lengths[seg_idx];
+                moved = true;
+                break;
+            }
+            if seg_idx == 0 {
+                if t > 1e-9 {
+                    moved = true;
+                }
+                t = 0.0;
+                break;
+            }
+            step += remaining;
+            seg_idx -= 1;
+            t = 1.0;
+            moved = true;
+        }
+        if !moved {
+            break;
+        }
+    }
+    Ok(point_on_segment(curve[seg_idx], curve[seg_idx + 1], t))
 }
 
 pub fn surface_distances(
@@ -350,8 +438,25 @@ pub fn surface_distances(
     if source.len() > 8000 || target.len() > 8000 {
         return Err("Surface comparison accepts at most 8000 sampled points per mesh.".into());
     }
-    if !(0.05..100.0).contains(&cell) {
+    if !cell.is_finite() || !(0.05..100.0).contains(&cell) {
         return Err("The spatial cell size must be between 0.05 and 100.".into());
+    }
+    for point in source {
+        for value in point {
+            finite(*value, "Source surface point")?;
+        }
+    }
+    for point in target {
+        for value in point {
+            finite(*value, "Target surface point")?;
+        }
+    }
+    if let Some(norms) = normals {
+        for normal in norms {
+            for value in normal {
+                finite(*value, "Surface normal")?;
+            }
+        }
     }
     let mut grid: HashMap<(i32, i32, i32), Vec<usize>> = HashMap::new();
     for (index, point) in target.iter().enumerate() {
@@ -363,7 +468,12 @@ pub fn surface_distances(
     let mut sum_sq = 0.0;
     let mut max = 0.0_f64;
     let mut signed_sum = 0.0;
-    let use_sign = normals.map(|values| values.len() == target.len()).unwrap_or(false);
+    let use_sign = normals
+        .map(|values| {
+            values.len() == target.len()
+                && values.iter().all(|n| (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]) > 1e-12)
+        })
+        .unwrap_or(false);
     for point in source {
         let (nearest, distance) = nearest_grid(*point, target, &grid, cell);
         distances.push(distance);
@@ -807,53 +917,24 @@ fn sample_warning(count: usize) -> Option<String> {
     }
 }
 
-fn nearest_on_curve(point: [f64; 3], curve: &[[f64; 3]]) -> [f64; 3] {
-    let mut best = curve[0];
+fn nearest_segment_param(point: [f64; 3], curve: &[[f64; 3]]) -> (usize, f64) {
+    let mut best_seg = 0;
+    let mut best_t = 0.0;
     let mut best_distance = f64::MAX;
-    for segment in curve.windows(2) {
-        let candidate = closest_on_segment(point, segment[0], segment[1]);
+    for (idx, segment) in curve.windows(2).enumerate() {
+        let t = project_parameter(point, segment[0], segment[1]);
+        let candidate = point_on_segment(segment[0], segment[1], t);
         let dx = candidate[0] - point[0];
         let dy = candidate[1] - point[1];
         let dz = candidate[2] - point[2];
         let distance = dx * dx + dy * dy + dz * dz;
         if distance < best_distance {
             best_distance = distance;
-            best = candidate;
+            best_seg = idx;
+            best_t = t;
         }
     }
-    best
-}
-
-fn local_tangent(point: [f64; 3], curve: &[[f64; 3]]) -> AppResult<(([f64; 3], [f64; 3]), [f64; 3])> {
-    let mut best = (curve[0], curve[1]);
-    let mut best_distance = f64::MAX;
-    for segment in curve.windows(2) {
-        let candidate = closest_on_segment(point, segment[0], segment[1]);
-        let dx = candidate[0] - point[0];
-        let dy = candidate[1] - point[1];
-        let dz = candidate[2] - point[2];
-        let distance = dx * dx + dy * dy + dz * dz;
-        if distance < best_distance {
-            best_distance = distance;
-            best = (segment[0], segment[1]);
-        }
-    }
-    let length = segment_length(best.0, best.1);
-    if length < 1e-8 {
-        return Err("The sliding curve has a zero-length segment.".into());
-    }
-    Ok((
-        best,
-        [
-            (best.1[0] - best.0[0]) / length,
-            (best.1[1] - best.0[1]) / length,
-            (best.1[2] - best.0[2]) / length,
-        ],
-    ))
-}
-
-fn closest_on_segment(point: [f64; 3], start: [f64; 3], end: [f64; 3]) -> [f64; 3] {
-    point_on_segment(start, end, project_parameter(point, start, end))
+    (best_seg, best_t)
 }
 
 fn project_parameter(point: [f64; 3], start: [f64; 3], end: [f64; 3]) -> f64 {
@@ -885,11 +966,8 @@ fn segment_length(start: [f64; 3], end: [f64; 3]) -> f64 {
 }
 
 fn cell_of(point: [f64; 3], cell: f64) -> (i32, i32, i32) {
-    (
-        (point[0] / cell).floor() as i32,
-        (point[1] / cell).floor() as i32,
-        (point[2] / cell).floor() as i32,
-    )
+    let clamp = |v: f64| (v / cell).floor().clamp(-1_000_000.0, 1_000_000.0) as i32;
+    (clamp(point[0]), clamp(point[1]), clamp(point[2]))
 }
 
 fn nearest_grid(
@@ -1033,5 +1111,40 @@ mod tests {
         let result = surface_distances(&source, &target, Some(&normals), 1.0).unwrap();
         assert!((result["meanUnsigned"].as_f64().unwrap() - 2.0).abs() < 1e-6);
         assert!((result["meanSigned"].as_f64().unwrap() - 2.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn gpa_handles_180_degree_rotated_pair_without_cancellation() {
+        let a = vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.5]];
+        let b: Vec<[f64; 3]> = a.iter().map(|p| [-p[0], -p[1], p[2]]).collect();
+        let ids = vec!["a".into(), "b".into()];
+        let result = generalized_procrustes(&ids, &[placed(&a), placed(&b)], 1e-10, 30).unwrap();
+        let dist = result["pairwise"][0]["procrustesDistance"].as_f64().unwrap();
+        assert!(dist < 1e-6, "expected zero shape distance after 180-deg rotation, got {dist}");
+    }
+
+    #[test]
+    fn gpa_rejects_duplicate_specimen_ids() {
+        let ids = vec!["a".into(), "a".into()];
+        assert!(generalized_procrustes(&ids, &[placed(&triangle()), placed(&triangle())], 1e-8, 20).is_err());
+    }
+
+    #[test]
+    fn curve_slide_crosses_polyline_segment_joints() {
+        let curve = vec![[0.0, 0.0, 0.0], [5.0, 0.0, 0.0], [10.0, 0.0, 0.0]];
+        let moved = slide_along_curve([1.0, 0.2, 0.0], [8.0, 1.5, 0.0], &curve).unwrap();
+        assert!((moved[0] - 8.0).abs() < 0.05, "stuck at joint: {moved:?}");
+        assert!(moved[1].abs() < 1e-6);
+        assert!(moved[2].abs() < 1e-6);
+
+        let moved_back = slide_along_curve([9.0, 0.0, 0.0], [2.0, 0.5, 0.0], &curve).unwrap();
+        assert!((moved_back[0] - 2.0).abs() < 0.05, "stuck reversing joint: {moved_back:?}");
+    }
+
+    #[test]
+    fn surface_distances_rejects_non_finite_coordinates() {
+        let target = vec![[0.0, 0.0, 0.0]];
+        let bad_source = vec![[f64::NAN, 0.0, 0.0]];
+        assert!(surface_distances(&bad_source, &target, None, 1.0).is_err());
     }
 }

@@ -49,12 +49,14 @@ impl AppPaths {
         self.root.join("specimens/bundled").join(file_name)
     }
 
-    pub fn imported_dir(&self, specimen_id: &str) -> PathBuf {
-        self.root.join("specimens/imported").join(specimen_id)
+    pub fn imported_dir(&self, specimen_id: &str) -> AppResult<PathBuf> {
+        crate::security::validate_id(specimen_id)?;
+        crate::security::join_under(&self.root, &format!("specimens/imported/{specimen_id}"))
     }
 
-    pub fn thumbnail(&self, specimen_id: &str) -> PathBuf {
-        self.root.join("thumbnails").join(format!("{specimen_id}.png"))
+    pub fn thumbnail(&self, specimen_id: &str) -> AppResult<PathBuf> {
+        crate::security::validate_id(specimen_id)?;
+        crate::security::join_under(&self.root, &format!("thumbnails/{specimen_id}.png"))
     }
 
     pub fn backups(&self) -> PathBuf {
@@ -67,7 +69,7 @@ impl AppPaths {
 }
 
 pub fn quarantine_database(path: &Path) -> AppResult<PathBuf> {
-    let stamp = crate::util::now().replace(':', "-");
+    let stamp = crate::util::file_stamp();
     let dest = path.with_file_name(format!("corrupt-{stamp}.db"));
     if path.exists() {
         fs::rename(path, &dest).map_err(|err| format!("Could not quarantine the database: {err}"))?;

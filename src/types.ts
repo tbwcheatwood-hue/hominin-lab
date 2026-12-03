@@ -42,6 +42,9 @@ export type MeshRecord = {
   active: boolean;
   absolutePath: string;
   relativePath: string;
+  sourceFilename: string | null;
+  reconstructionStatus: string;
+  parentMeshId: string | null;
 };
 
 export type Landmark = {
@@ -55,6 +58,7 @@ export type Landmark = {
   placementMethod: string;
   confidence: string | null;
   referenceNote: string | null;
+  landmarkClass: string;
   placed: boolean;
 };
 
@@ -159,7 +163,7 @@ export type PhylogenyView = {
   id: string;
   title: string;
   disclaimer: string;
-  layout: { nodes?: { taxonId: string; x: number; y: number }[] };
+  layout: { nodes?: { taxonId?: string; taxon_id?: string; x: number; y: number }[] };
 };
 
 export type ReferenceDoc = {

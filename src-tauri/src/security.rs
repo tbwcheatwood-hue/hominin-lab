@@ -1,11 +1,30 @@
+use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use crate::paths::AppPaths;
 use crate::util::AppResult;
 
+pub fn validate_id(id: &str) -> AppResult<()> {
+    if id.is_empty()
+        || id.len() > 80
+        || id == "."
+        || id == ".."
+        || id.contains("..")
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    {
+        return Err("The identifier is not valid.".into());
+    }
+    Ok(())
+}
+
 pub fn safe_relative(relative: &str) -> AppResult<()> {
     if relative.is_empty() {
         return Err("A specimen path is empty.".into());
+    }
+    if relative.contains('\0') {
+        return Err("A specimen path contains a null character.".into());
     }
     let path = Path::new(relative);
     if path.is_absolute() {
@@ -49,6 +68,15 @@ pub fn join_under(root: &Path, relative: &str) -> AppResult<PathBuf> {
         Some(name) => parent.join(name),
         None => parent,
     };
+    if fs::symlink_metadata(&full).is_ok() {
+        let resolved = full
+            .canonicalize()
+            .map_err(|_| "The specimen path points to an unreadable or broken link.".to_string())?;
+        if !resolved.starts_with(&root) {
+            return Err("The specimen path resolves outside the application data directory.".into());
+        }
+        return Ok(resolved);
+    }
     if !full.starts_with(&root) {
         return Err("The specimen path resolves outside the application data directory.".into());
     }
@@ -61,6 +89,9 @@ pub fn canonicalize_existing(path: &Path) -> AppResult<PathBuf> {
 }
 
 pub fn assert_export_path(path: &Path, paths: &AppPaths) -> AppResult<PathBuf> {
+    if path.to_string_lossy().contains('\0') {
+        return Err("The destination path contains an invalid character.".into());
+    }
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -73,6 +104,18 @@ pub fn assert_export_path(path: &Path, paths: &AppPaths) -> AppResult<PathBuf> {
         .file_name()
         .ok_or("The destination needs a file name.")?;
     let full = parent.join(name);
+    let resolved = if let Ok(meta) = fs::symlink_metadata(&full) {
+        if meta.file_type().is_symlink() {
+            full.canonicalize().map_err(|_| {
+                "Refusing to write through a broken symbolic link. Choose a regular destination file."
+                    .to_string()
+            })?
+        } else {
+            full.clone()
+        }
+    } else {
+        full.clone()
+    };
     let protected = [
         paths.root.join("specimens"),
         paths.root.join("database"),
@@ -82,7 +125,7 @@ pub fn assert_export_path(path: &Path, paths: &AppPaths) -> AppResult<PathBuf> {
     for root in protected {
         if root.exists() {
             let root = canonicalize_existing(&root)?;
-            if full.starts_with(&root) {
+            if full.starts_with(&root) || resolved.starts_with(&root) {
                 return Err(
                     "Refusing to write into specimens, the database, backups, or the research folder. Choose a different destination. Original specimen files are left unchanged."
                         .into(),
@@ -90,7 +133,7 @@ pub fn assert_export_path(path: &Path, paths: &AppPaths) -> AppResult<PathBuf> {
             }
         }
     }
-    Ok(full)
+    Ok(resolved)
 }
 
 pub fn validate_endpoint(raw: &str) -> AppResult<String> {
@@ -141,5 +184,39 @@ mod tests {
         assert!(validate_endpoint("http://127.0.0.1:1234/v1").is_ok());
         assert!(validate_endpoint("http://user:pass@127.0.0.1:11434/v1").is_err());
         assert!(validate_endpoint("file:///tmp/model").is_err());
+    }
+
+    #[test]
+    fn validates_ids_strictly() {
+        assert!(validate_id("spec-tm266").is_ok());
+        assert!(validate_id("spec-al288-1").is_ok());
+        assert!(validate_id("").is_err());
+        assert!(validate_id("..").is_err());
+        assert!(validate_id("../escape").is_err());
+        assert!(validate_id("foo/bar").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn blocks_symlink_escape_in_join_and_export() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("hominin-sym-{}", uuid::Uuid::new_v4()));
+        let outside = std::env::temp_dir().join(format!("hominin-out-{}", uuid::Uuid::new_v4()));
+        let paths = AppPaths::under(root.clone()).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let secret = outside.join("secret.txt");
+        fs::write(&secret, b"secret").unwrap();
+        let link = paths.root.join("specimens/imported/escape.glb");
+        symlink(&secret, &link).unwrap();
+        assert!(join_under(&paths.root, "specimens/imported/escape.glb").is_err());
+
+        let protected_target = paths.root.join("specimens/imported/original.stl");
+        fs::write(&protected_target, b"orig").unwrap();
+        let export_link = outside.join("sneaky.stl");
+        symlink(&protected_target, &export_link).unwrap();
+        assert!(assert_export_path(&export_link, &paths).is_err());
+
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(outside);
     }
 }

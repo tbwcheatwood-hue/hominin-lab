@@ -27,6 +27,9 @@ pub struct MeshDto {
     pub active: bool,
     pub absolute_path: String,
     pub relative_path: String,
+    pub source_filename: Option<String>,
+    pub reconstruction_status: String,
+    pub parent_mesh_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -42,6 +45,7 @@ pub struct LandmarkDto {
     pub placement_method: String,
     pub confidence: Option<String>,
     pub reference_note: Option<String>,
+    pub landmark_class: String,
     pub placed: bool,
 }
 
@@ -447,6 +451,8 @@ pub struct ProcessedMeshInput {
     pub label: String,
     pub bytes_base64: String,
     pub make_active: bool,
+    #[serde(default)]
+    pub scale_mm: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]

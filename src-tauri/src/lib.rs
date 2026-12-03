@@ -152,7 +152,23 @@ fn restore_window(window: &tauri::WebviewWindow, settings: &Value) {
         saved.get("x").and_then(|value| value.as_i64()),
         saved.get("y").and_then(|value| value.as_i64()),
     ) {
-        if (-2_000..10_000).contains(&x) && (-2_000..10_000).contains(&y) {
+        let on_screen = window
+            .available_monitors()
+            .ok()
+            .map(|monitors| {
+                monitors.is_empty()
+                    || monitors.iter().any(|monitor| {
+                        let pos = monitor.position();
+                        let size = monitor.size();
+                        let min_x = pos.x as i64 - 200;
+                        let max_x = pos.x as i64 + size.width as i64 - 100;
+                        let min_y = pos.y as i64 - 50;
+                        let max_y = pos.y as i64 + size.height as i64 - 100;
+                        x >= min_x && x <= max_x && y >= min_y && y <= max_y
+                    })
+            })
+            .unwrap_or(false);
+        if on_screen && (-4_000..16_000).contains(&x) && (-4_000..16_000).contains(&y) {
             let _ = window.set_position(Position::Physical(PhysicalPosition {
                 x: x as i32,
                 y: y as i32,

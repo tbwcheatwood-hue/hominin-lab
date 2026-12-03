@@ -7,6 +7,11 @@ pub fn now() -> String {
     Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
+pub fn file_stamp() -> String {
+    let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+    format!("{}-{short}", Utc::now().format("%Y-%m-%dT%H-%M-%S"))
+}
+
 pub fn new_id(prefix: &str) -> String {
     format!("{prefix}-{}", uuid::Uuid::new_v4().simple())
 }
@@ -43,15 +48,20 @@ pub fn optional_finite(value: Option<f64>, label: &str) -> AppResult<Option<f64>
 pub fn age_bounds(min_ma: Option<f64>, max_ma: Option<f64>) -> AppResult<(Option<f64>, Option<f64>)> {
     let min_ma = optional_finite(min_ma, "Younger age bound")?;
     let max_ma = optional_finite(max_ma, "Older age bound")?;
+    for value in [min_ma, max_ma].into_iter().flatten() {
+        if value < 0.0 {
+            return Err("Age bounds (Ma) cannot be negative.".into());
+        }
+        if value > 4600.0 {
+            return Err("Age bounds are outside the age of the Earth.".into());
+        }
+    }
     if let (Some(min_ma), Some(max_ma)) = (min_ma, max_ma) {
         if max_ma < min_ma {
             return Err(
                 "The older bound (Ma) must be greater than or equal to the younger bound (Ma)."
                     .into(),
             );
-        }
-        if max_ma > 4600.0 {
-            return Err("Age bounds are outside the age of the Earth.".into());
         }
     }
     Ok((min_ma, max_ma))
