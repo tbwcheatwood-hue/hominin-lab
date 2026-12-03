@@ -1,6 +1,10 @@
+use std::collections::HashMap;
+
 use nalgebra::{Matrix3, Matrix4, Vector3};
 
 use crate::util::{finite, AppResult};
+
+type KabschFit = ([f64; 16], f64, [f64; 3], Option<String>);
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -101,28 +105,36 @@ fn align_icp(source: &[[f64; 3]], target: &[[f64; 3]]) -> AppResult<Alignment> {
     if source.len() > 5000 || target.len() > 5000 {
         return Err("ICP accepts at most 5000 sampled points per specimen.".into());
     }
+    for point in source {
+        finite_point(*point, "Source ICP point")?;
+    }
+    for point in target {
+        finite_point(*point, "Target ICP point")?;
+    }
+    let grid = SpatialGrid::build(target);
     let mut current = source.to_vec();
     let mut total = Matrix4::<f64>::identity();
-    for _ in 0..20 {
-        let pairs: Vec<([f64; 3], [f64; 3])> = current
-            .iter()
-            .map(|point| {
-                let nearest = nearest_point(point, target);
-                (*point, nearest)
-            })
-            .collect();
-        let src: Vec<[f64; 3]> = pairs.iter().map(|pair| pair.0).collect();
-        let dst: Vec<[f64; 3]> = pairs.iter().map(|pair| pair.1).collect();
+    for _ in 0..30 {
+        let mut src = Vec::with_capacity(current.len());
+        let mut dst = Vec::with_capacity(current.len());
+        for point in &current {
+            src.push(*point);
+            dst.push(grid.nearest(point));
+        }
         let (matrix, _, _, _) = kabsch(&src, &dst, false)?;
         let step = matrix4_from_column_major(&matrix);
         current = apply_all(&current, &matrix);
         total = step * total;
+        let delta = (step - Matrix4::<f64>::identity()).norm();
+        if delta < 1e-6 {
+            break;
+        }
     }
     let matrix = column_major_from_matrix4(&total);
     let moved = apply_all(source, &matrix);
     let mut sum = 0.0;
     for point in &moved {
-        let nearest = nearest_point(point, target);
+        let nearest = grid.nearest(point);
         sum += (Vector3::from(*point) - Vector3::from(nearest)).norm_squared();
     }
     let rms = (sum / moved.len() as f64).sqrt();
@@ -144,7 +156,7 @@ fn kabsch(
     source: &[[f64; 3]],
     target: &[[f64; 3]],
     uniform_scale: bool,
-) -> AppResult<([f64; 16], f64, [f64; 3], Option<String>)> {
+) -> AppResult<KabschFit> {
     let source_c = centroid(source)?;
     let target_c = centroid(target)?;
     let mut covariance = Matrix3::zeros();
@@ -258,18 +270,91 @@ fn centroid(points: &[[f64; 3]]) -> AppResult<Vector3<f64>> {
     Ok(sum / points.len() as f64)
 }
 
-fn nearest_point(point: &[f64; 3], cloud: &[[f64; 3]]) -> [f64; 3] {
-    let mut best = cloud[0];
-    let mut best_d = f64::MAX;
-    let origin = Vector3::from(*point);
-    for candidate in cloud {
-        let distance = (origin - Vector3::from(*candidate)).norm_squared();
-        if distance < best_d {
-            best_d = distance;
-            best = *candidate;
+struct SpatialGrid<'a> {
+    points: &'a [[f64; 3]],
+    cell: f64,
+    buckets: HashMap<(i32, i32, i32), Vec<usize>>,
+}
+
+impl<'a> SpatialGrid<'a> {
+    fn build(points: &'a [[f64; 3]]) -> Self {
+        let mut min_pt = [f64::MAX; 3];
+        let mut max_pt = [f64::MIN; 3];
+        for p in points {
+            for axis in 0..3 {
+                min_pt[axis] = min_pt[axis].min(p[axis]);
+                max_pt[axis] = max_pt[axis].max(p[axis]);
+            }
         }
+        let span = (0..3)
+            .map(|axis| (max_pt[axis] - min_pt[axis]).abs())
+            .fold(0.0_f64, f64::max);
+        let divisions = (points.len() as f64).cbrt().max(1.0);
+        let cell = if span > 1e-6 {
+            (span / divisions).clamp(1e-3, 1_000.0)
+        } else {
+            1.0
+        };
+        let mut buckets: HashMap<(i32, i32, i32), Vec<usize>> = HashMap::new();
+        for (index, p) in points.iter().enumerate() {
+            buckets.entry(Self::key(*p, cell)).or_default().push(index);
+        }
+        Self { points, cell, buckets }
     }
-    best
+
+    fn key(point: [f64; 3], cell: f64) -> (i32, i32, i32) {
+        let clamp = |v: f64| (v / cell).floor().clamp(-1_000_000.0, 1_000_000.0) as i32;
+        (clamp(point[0]), clamp(point[1]), clamp(point[2]))
+    }
+
+    fn nearest(&self, point: &[f64; 3]) -> [f64; 3] {
+        let origin = Self::key(*point, self.cell);
+        let mut best = self.points[0];
+        let mut best_sq = f64::MAX;
+        let mut found = false;
+        for radius in 1..=4 {
+            for x in (origin.0 - radius)..=(origin.0 + radius) {
+                for y in (origin.1 - radius)..=(origin.1 + radius) {
+                    for z in (origin.2 - radius)..=(origin.2 + radius) {
+                        if radius > 1
+                            && (x - origin.0).abs().max((y - origin.1).abs()).max((z - origin.2).abs()) != radius
+                        {
+                            continue;
+                        }
+                        if let Some(bucket) = self.buckets.get(&(x, y, z)) {
+                            for &idx in bucket {
+                                let candidate = self.points[idx];
+                                let dx = point[0] - candidate[0];
+                                let dy = point[1] - candidate[1];
+                                let dz = point[2] - candidate[2];
+                                let d2 = dx * dx + dy * dy + dz * dz;
+                                if d2 < best_sq {
+                                    best_sq = d2;
+                                    best = candidate;
+                                    found = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let bound = radius as f64 * self.cell;
+            if found && best_sq <= bound * bound {
+                return best;
+            }
+        }
+        for candidate in self.points {
+            let dx = point[0] - candidate[0];
+            let dy = point[1] - candidate[1];
+            let dz = point[2] - candidate[2];
+            let d2 = dx * dx + dy * dy + dz * dz;
+            if d2 < best_sq {
+                best_sq = d2;
+                best = *candidate;
+            }
+        }
+        best
+    }
 }
 
 fn finite_point(point: [f64; 3], label: &str) -> AppResult<[f64; 3]> {
@@ -336,5 +421,12 @@ mod tests {
         let target: Vec<[f64; 3]> = source.iter().map(|p| [p[0] + 0.2, p[1] - 0.1, p[2] + 0.05]).collect();
         let aligned = align("icp", &source, &target, false).unwrap();
         assert!(aligned.rms < 0.05, "rms {}", aligned.rms);
+    }
+
+    #[test]
+    fn icp_rejects_non_finite_points() {
+        let source = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let target = [[0.0, 0.0, 0.0], [f64::NAN, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        assert!(align("icp", &source, &target, false).is_err());
     }
 }

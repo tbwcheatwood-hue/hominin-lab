@@ -96,8 +96,14 @@ export const api = {
     invoke<void>("set_landmark_class", { specimenId, name, side, class: landmarkClass }),
   slideLandmark: (specimenId: string, name: string, side: string, curve: number[][], target: number[], commit: boolean) =>
     invoke<Record<string, unknown>>("slide_landmark", { specimenId, name, side, curve, target, commit }),
-  surfaceDeviation: (specimenIds: string[], source: number[][], target: number[][], cell = 4) =>
-    invoke<Record<string, unknown>>("surface_deviation", { specimenIds, source, target, normals: null, cell }),
+  surfaceDeviation: (
+    specimenIds: string[],
+    source: number[][],
+    target: number[][],
+    normals: number[][] | null = null,
+    cell = 4,
+  ) =>
+    invoke<Record<string, unknown>>("surface_deviation", { specimenIds, source, target, normals, cell }),
   listAnalyses: () => invoke<{ id: string; kind: string; name: string; algorithm: string; sampleSize: number; warning: string | null; createdAt: string }[]>("list_analyses"),
   getAnalysis: (id: string) => invoke<Record<string, unknown>>("get_analysis", { id }),
   listLandmarkTemplates: () => invoke<{ id: string; name: string; version: number; notes: string }[]>("list_landmark_templates"),

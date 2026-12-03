@@ -2,44 +2,98 @@ import * as THREE from "three";
 import { nearestDistances } from "./surface";
 
 export function sampleLocalPoints(root: THREE.Object3D, maxPoints: number): number[][] {
+  return samplePointsWithNormals(root, maxPoints, false).points;
+}
+
+export function sampleWorldPoints(root: THREE.Object3D, maxPoints: number): number[][] {
+  return samplePointsWithNormals(root, maxPoints, true).points;
+}
+
+function syncWorldMatrices(root: THREE.Object3D) {
+  root.parent?.updateWorldMatrix(true, false);
+  root.matrixWorldNeedsUpdate = true;
+  root.updateMatrixWorld(true);
+}
+
+export function samplePointsWithNormals(
+  root: THREE.Object3D,
+  maxPoints: number,
+  useWorld: boolean,
+): { points: number[][]; normals: number[][] | null } {
   const positions: number[][] = [];
-  root.updateWorldMatrix(true, true);
-  const inverse = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const normals: number[][] = [];
+  let hasAllNormals = true;
+  syncWorldMatrices(root);
+  const inverse = useWorld ? null : new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const meshes: THREE.Mesh[] = [];
+  let totalVertices = 0;
   root.traverse((child) => {
     const mesh = child as THREE.Mesh;
     if (!mesh.isMesh || !mesh.geometry) return;
     const attribute = mesh.geometry.getAttribute("position");
-    if (!attribute) return;
-    const stride = Math.max(1, Math.floor(attribute.count / maxPoints));
-    const vector = new THREE.Vector3();
-    for (let index = 0; index < attribute.count; index += stride) {
-      vector.fromBufferAttribute(attribute, index).applyMatrix4(mesh.matrixWorld).applyMatrix4(inverse);
-      positions.push([vector.x, vector.y, vector.z]);
-      if (positions.length >= maxPoints) return;
-    }
+    if (!attribute || attribute.count === 0) return;
+    meshes.push(mesh);
+    totalVertices += attribute.count;
   });
-  return positions;
-}
-
-export function geometryToStl(root: THREE.Object3D): Uint8Array {
-  const triangles: number[] = [];
-  root.updateWorldMatrix(true, true);
-  root.traverse((child) => {
-    const mesh = child as THREE.Mesh;
-    if (!mesh.isMesh || !mesh.geometry) return;
-    const geometry = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry;
-    const position = geometry.getAttribute("position");
-    const vector = new THREE.Vector3();
-    for (let index = 0; index < position.count; index += 3) {
-      for (let vertex = 0; vertex < 3; vertex += 1) {
-        vector.fromBufferAttribute(position, index + vertex).applyMatrix4(mesh.matrixWorld);
-        triangles.push(vector.x, vector.y, vector.z);
+  if (totalVertices === 0 || maxPoints <= 0) {
+    return { points: [], normals: null };
+  }
+  const stride = Math.max(1, Math.ceil(totalVertices / maxPoints));
+  const vector = new THREE.Vector3();
+  const normalVec = new THREE.Vector3();
+  const combined = new THREE.Matrix4();
+  const normalMat = new THREE.Matrix3();
+  let globalIndex = 0;
+  for (const mesh of meshes) {
+    const attribute = mesh.geometry.getAttribute("position");
+    const normalAttr = mesh.geometry.getAttribute("normal");
+    if (!normalAttr || normalAttr.count !== attribute.count) {
+      hasAllNormals = false;
+    }
+    if (inverse) {
+      combined.multiplyMatrices(inverse, mesh.matrixWorld);
+    } else {
+      combined.copy(mesh.matrixWorld);
+    }
+    normalMat.getNormalMatrix(combined);
+    for (let index = 0; index < attribute.count; index += 1, globalIndex += 1) {
+      if (globalIndex % stride !== 0) continue;
+      vector.fromBufferAttribute(attribute, index).applyMatrix4(combined);
+      if (!Number.isFinite(vector.x) || !Number.isFinite(vector.y) || !Number.isFinite(vector.z)) {
+        continue;
+      }
+      positions.push([vector.x, vector.y, vector.z]);
+      if (hasAllNormals && normalAttr) {
+        normalVec.fromBufferAttribute(normalAttr, index).applyMatrix3(normalMat);
+        const len = normalVec.length();
+        if (Number.isFinite(len) && len > 1e-8) {
+          normalVec.divideScalar(len);
+          normals.push([normalVec.x, normalVec.y, normalVec.z]);
+        } else {
+          hasAllNormals = false;
+        }
+      }
+      if (positions.length >= maxPoints) {
+        return {
+          points: positions,
+          normals: hasAllNormals && normals.length === positions.length ? normals : null,
+        };
       }
     }
-    if (mesh.geometry.index) geometry.dispose();
-  });
-  const count = triangles.length / 9;
+  }
+  return {
+    points: positions,
+    normals: hasAllNormals && normals.length === positions.length ? normals : null,
+  };
+}
+
+function encodeBinaryStl(triangles: number[]): Uint8Array {
+  const count = Math.floor(triangles.length / 9);
   const bytes = new Uint8Array(84 + count * 50);
+  const header = "Hominin Lab binary STL export";
+  for (let i = 0; i < header.length; i += 1) {
+    bytes[i] = header.charCodeAt(i);
+  }
   const view = new DataView(bytes.buffer);
   view.setUint32(80, count, true);
   for (let index = 0; index < count; index += 1) {
@@ -67,47 +121,211 @@ export function geometryToStl(root: THREE.Object3D): Uint8Array {
   return bytes;
 }
 
-export function paintNearest(root: THREE.Object3D, target: number[][]): { mean: number; max: number; count: number } | null {
-  const cloud = new Float32Array(target.length * 3);
-  target.forEach((point, index) => {
-    cloud[index * 3] = point[0];
-    cloud[index * 3 + 1] = point[1];
-    cloud[index * 3 + 2] = point[2];
+export function geometryToStl(root: THREE.Object3D): Uint8Array {
+  const triangles: number[] = [];
+  syncWorldMatrices(root);
+  root.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.geometry) return;
+    const geometry = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry;
+    const position = geometry.getAttribute("position");
+    if (position) {
+      const vector = new THREE.Vector3();
+      const usable = Math.floor(position.count / 3) * 3;
+      for (let index = 0; index < usable; index += 3) {
+        for (let vertex = 0; vertex < 3; vertex += 1) {
+          vector.fromBufferAttribute(position, index + vertex).applyMatrix4(mesh.matrixWorld);
+          triangles.push(vector.x, vector.y, vector.z);
+        }
+      }
+    }
+    if (mesh.geometry.index) geometry.dispose();
   });
+  return encodeBinaryStl(triangles);
+}
+
+export function decimateToStl(
+  root: THREE.Object3D,
+  cellSize: number,
+): { bytes: Uint8Array; vertices: number; faces: number } | null {
+  const rawPositions: number[] = [];
+  const rawIndices: number[] = [];
+  syncWorldMatrices(root);
+  const vector = new THREE.Vector3();
+  let vertexOffset = 0;
+  root.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.geometry) return;
+    const pos = mesh.geometry.getAttribute("position");
+    if (!pos || pos.count === 0) return;
+    for (let i = 0; i < pos.count; i += 1) {
+      vector.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+      rawPositions.push(vector.x, vector.y, vector.z);
+    }
+    const idx = mesh.geometry.index;
+    if (idx) {
+      for (let i = 0; i + 2 < idx.count; i += 3) {
+        rawIndices.push(
+          idx.getX(i) + vertexOffset,
+          idx.getX(i + 1) + vertexOffset,
+          idx.getX(i + 2) + vertexOffset,
+        );
+      }
+    } else {
+      for (let i = 0; i + 2 < pos.count; i += 3) {
+        rawIndices.push(i + vertexOffset, i + 1 + vertexOffset, i + 2 + vertexOffset);
+      }
+    }
+    vertexOffset += pos.count;
+  });
+  if (rawIndices.length < 3) return null;
+  const decimated = clusterDecimate(
+    new Float32Array(rawPositions),
+    new Uint32Array(rawIndices),
+    cellSize,
+  );
+  if (decimated.indices.length < 3) return null;
+  const triangles: number[] = [];
+  for (let i = 0; i + 2 < decimated.indices.length; i += 3) {
+    for (let corner = 0; corner < 3; corner += 1) {
+      const v = decimated.indices[i + corner];
+      triangles.push(
+        decimated.positions[v * 3],
+        decimated.positions[v * 3 + 1],
+        decimated.positions[v * 3 + 2],
+      );
+    }
+  }
+  return {
+    bytes: encodeBinaryStl(triangles),
+    vertices: decimated.positions.length / 3,
+    faces: decimated.indices.length / 3,
+  };
+}
+
+export function paintNearest(
+  root: THREE.Object3D,
+  target: number[][],
+  useWorld = false,
+): { mean: number; max: number; count: number } | null {
+  if (target.length === 0) return null;
+  const cloud = new Float32Array(target.length * 3);
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let minZ = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  let maxZ = Number.NEGATIVE_INFINITY;
+  for (let index = 0; index < target.length; index += 1) {
+    const p = target[index];
+    cloud[index * 3] = p[0];
+    cloud[index * 3 + 1] = p[1];
+    cloud[index * 3 + 2] = p[2];
+    if (p[0] < minX) minX = p[0];
+    if (p[1] < minY) minY = p[1];
+    if (p[2] < minZ) minZ = p[2];
+    if (p[0] > maxX) maxX = p[0];
+    if (p[1] > maxY) maxY = p[1];
+    if (p[2] > maxZ) maxZ = p[2];
+  }
+  const span = Math.max(maxX - minX, maxY - minY, maxZ - minZ);
+  const cellSize = span > 1e-4 ? Math.max(0.5, Math.min(25, span / Math.cbrt(target.length))) : 4;
   let count = 0;
   let sum = 0;
   let max = 0;
-  root.updateWorldMatrix(true, true);
-  const inverse = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  syncWorldMatrices(root);
+  const inverse = useWorld ? null : new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const combined = new THREE.Matrix4();
   const vector = new THREE.Vector3();
+  const meshEntries: { mesh: THREE.Mesh; distances: Float32Array }[] = [];
   root.traverse((child) => {
     const mesh = child as THREE.Mesh;
-    if (!mesh.isMesh) return;
+    if (!mesh.isMesh || !mesh.geometry) return;
     const position = mesh.geometry.getAttribute("position");
-    const limit = Math.min(position.count, 30000);
-    const source = new Float32Array(limit * 3);
-    for (let index = 0; index < limit; index += 1) {
-      vector.fromBufferAttribute(position, index).applyMatrix4(mesh.matrixWorld).applyMatrix4(inverse);
+    if (!position || position.count === 0) return;
+    if (inverse) combined.multiplyMatrices(inverse, mesh.matrixWorld);
+    else combined.copy(mesh.matrixWorld);
+    const source = new Float32Array(position.count * 3);
+    for (let index = 0; index < position.count; index += 1) {
+      vector.fromBufferAttribute(position, index).applyMatrix4(combined);
       source[index * 3] = vector.x;
       source[index * 3 + 1] = vector.y;
       source[index * 3 + 2] = vector.z;
     }
-    const distances = nearestDistances(source, cloud, 8);
-    const colors = new Float32Array(position.count * 3);
-    for (let index = 0; index < position.count; index += 1) {
-      const distance = index < limit ? distances[index] : distances[distances.length - 1];
-      const tone = Math.max(0, 1 - distance / 40);
-      colors[index * 3] = 0.75 + (1 - tone) * 0.25;
-      colors[index * 3 + 1] = 0.62 * tone + 0.35;
-      colors[index * 3 + 2] = 0.45 * tone + 0.3;
+    const distances = nearestDistances(source, cloud, cellSize);
+    for (let index = 0; index < distances.length; index += 1) {
+      const distance = distances[index];
       sum += distance;
-      max = Math.max(max, distance);
+      if (distance > max) max = distance;
       count += 1;
     }
-    mesh.geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    meshEntries.push({ mesh, distances });
   });
   if (count === 0) return null;
+  const scale = Math.max(max, 1e-3);
+  for (const { mesh, distances } of meshEntries) {
+    if (!("originalColor" in mesh.userData)) {
+      mesh.userData.originalColor = mesh.geometry.getAttribute("color") ?? null;
+    }
+    const colors = new Float32Array(distances.length * 3);
+    for (let index = 0; index < distances.length; index += 1) {
+      const norm = Math.min(1, distances[index] / scale);
+      const tone = 1 - norm;
+      colors[index * 3] = 0.72 + norm * 0.28;
+      colors[index * 3 + 1] = 0.28 + tone * 0.52;
+      colors[index * 3 + 2] = 0.22 + tone * 0.48;
+    }
+    mesh.geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  }
   return { mean: sum / count, max, count };
+}
+
+export function boundsOf(root: THREE.Object3D): { min: [number, number, number]; max: [number, number, number] } | null {
+  syncWorldMatrices(root);
+  const box = new THREE.Box3().setFromObject(root);
+  if (box.isEmpty()) return null;
+  return {
+    min: [box.min.x, box.min.y, box.min.z],
+    max: [box.max.x, box.max.y, box.max.z],
+  };
+}
+
+function disposeMaterial(material: THREE.Material | THREE.Material[] | null | undefined) {
+  if (!material) return;
+  const list = Array.isArray(material) ? material : [material];
+  for (const mat of list) {
+    for (const value of Object.values(mat as unknown as Record<string, unknown>)) {
+      if (value instanceof THREE.Texture) {
+        value.dispose();
+      }
+    }
+    mat.dispose();
+  }
+}
+
+export function disposeObject3D(root: THREE.Object3D | null | undefined) {
+  if (!root) return;
+  const disposedMaterials = new Set<THREE.Material>();
+  const disposeOnce = (material: THREE.Material | THREE.Material[] | null | undefined) => {
+    if (!material) return;
+    const list = Array.isArray(material) ? material : [material];
+    for (const mat of list) {
+      if (disposedMaterials.has(mat)) continue;
+      disposedMaterials.add(mat);
+      disposeMaterial(mat);
+    }
+  };
+  root.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.geometry?.dispose();
+    disposeOnce(mesh.material);
+    disposeOnce(mesh.userData.original as THREE.Material | THREE.Material[] | undefined);
+    disposeOnce(mesh.userData.generated as THREE.Material | THREE.Material[] | undefined);
+    mesh.userData.original = undefined;
+    mesh.userData.generated = undefined;
+    mesh.userData.originalColor = undefined;
+  });
 }
 
 export function bytesToBase64(bytes: Uint8Array): string {
@@ -123,11 +341,11 @@ export function clusterDecimate(positions: Float32Array, indices: Uint32Array, c
   positions: Float32Array;
   indices: Uint32Array;
 } {
-  const size = cell > 0 ? cell : 1;
+  const size = Number.isFinite(cell) && cell > 0 ? cell : 1;
   const buckets = new Map<string, { sum: [number, number, number]; count: number; index: number }>();
-  const remap: number[] = [];
+  const remap = new Uint32Array(Math.floor(positions.length / 3));
   let next = 0;
-  const count = positions.length / 3;
+  const count = Math.floor(positions.length / 3);
   for (let index = 0; index < count; index += 1) {
     const x = positions[index * 3];
     const y = positions[index * 3 + 1];
@@ -153,7 +371,7 @@ export function clusterDecimate(positions: Float32Array, indices: Uint32Array, c
     outPositions[bucket.index * 3 + 2] = bucket.sum[2] / bucket.count;
   }
   const outIndices: number[] = [];
-  for (let index = 0; index < indices.length; index += 3) {
+  for (let index = 0; index + 2 < indices.length; index += 3) {
     const a = remap[indices[index]];
     const b = remap[indices[index + 1]];
     const c = remap[indices[index + 2]];

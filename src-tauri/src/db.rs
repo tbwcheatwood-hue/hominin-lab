@@ -8,8 +8,8 @@ use crate::inspect::{self, InspectReport};
 use crate::models::*;
 use crate::paths::{self, AppPaths};
 use crate::util::{
-    age_bounds, capacity_bounds, clean, finite, json_object, new_id, now, optional_finite,
-    sha256_bytes, whitelist, AppResult,
+    age_bounds, capacity_bounds, clean, file_stamp, finite, json_object, new_id, now,
+    optional_finite, sha256_bytes, whitelist, AppResult,
 };
 
 pub struct Db {
@@ -168,7 +168,7 @@ impl Db {
                 },
             )
             .map_err(|_| format!("No specimen is stored with id {id}."))?;
-        let thumb = paths.thumbnail(&row.0);
+        let thumb = paths.thumbnail(&row.0).ok();
         Ok(SpecimenDto {
             id: row.0.clone(),
             taxon_id: row.1,
@@ -208,7 +208,9 @@ impl Db {
             landmarks: self.landmarks(&row.0)?,
             measurements: self.measurements_for(&row.0)?,
             annotations: self.annotations_for(Some(&row.0))?,
-            thumbnail_path: thumb.exists().then(|| thumb.display().to_string()),
+            thumbnail_path: thumb
+                .filter(|path| path.exists())
+                .map(|path| path.display().to_string()),
             created_at: row.28,
             updated_at: row.29,
         })
@@ -355,11 +357,11 @@ impl Db {
                     .into(),
             );
         }
-        let dir = paths.imported_dir(id);
+        let dir = paths.imported_dir(id)?;
         if dir.exists() {
             fs::remove_dir_all(&dir).map_err(|err| format!("Could not remove imported files: {err}"))?;
         }
-        let thumb = paths.thumbnail(id);
+        let thumb = paths.thumbnail(id)?;
         if thumb.exists() {
             let _ = fs::remove_file(thumb);
         }
@@ -418,7 +420,7 @@ impl Db {
         source: &Path,
         source_name: &str,
     ) -> AppResult<ImportOutcome> {
-        let report = inspect::inspect_path(source, None)?;
+        let (report, bytes) = inspect::inspect_path_with_bytes(source, None)?;
         if !report.errors.is_empty() {
             return Ok(ImportOutcome {
                 status: "invalid".into(),
@@ -427,7 +429,6 @@ impl Db {
                 report,
             });
         }
-        let bytes = fs::read(source).map_err(|err| format!("Could not read the specimen: {err}"))?;
         let hash = sha256_bytes(&bytes);
         if let Some(existing) = self.mesh_owner(&hash)? {
             if !request.acknowledge_duplicate {
@@ -449,6 +450,9 @@ impl Db {
             &["published_range", "measured", "estimated", "unknown", "user_entered"],
             "Age basis",
         )?;
+        if (age_min.is_some() || age_max.is_some()) && age_basis == "unknown" {
+            return Err("An age range needs a basis, or clear both bounds.".into());
+        }
         let taxon = if request.unidentified {
             "Unspecified".into()
         } else {
@@ -484,13 +488,19 @@ impl Db {
         };
         let id = new_id("spec");
         let mesh_id = new_id("mesh");
-        let dir = paths.imported_dir(&id);
+        let dir = paths.imported_dir(&id)?;
         fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
         let file_name = format!("original.{}", report.format);
         let dest = dir.join(&file_name);
         if let Err(err) = fs::write(&dest, &bytes) {
             let _ = fs::remove_dir_all(&dir);
             return Err(format!("Could not store the original file: {err}"));
+        }
+        if report.format == "gltf" {
+            if let Err(err) = copy_gltf_companions(source, &bytes, &dir) {
+                let _ = fs::remove_dir_all(&dir);
+                return Err(err);
+            }
         }
         let relative = format!("specimens/imported/{id}/{file_name}");
         let taxon_id = self.taxon_id_for_name(&taxon)?;
@@ -569,11 +579,19 @@ impl Db {
             let _ = fs::remove_dir_all(&dir);
             return Err(err.to_string());
         }
+        let processing = json!({
+            "steps": [{
+                "action": "archive_original",
+                "note": "The source file was copied. It was not cleaned, decimated, or aligned."
+            }]
+        })
+        .to_string();
         if let Err(err) = tx.execute(
             "INSERT INTO specimen_meshes(
                 id, specimen_id, label, relative_path, format, role, scale_mm,
-                vertex_count, face_count, bbox_json, orientation_notes, sha256, active, created_at
-             ) VALUES (?1, ?2, 'Original import', ?3, ?4, 'original', ?5, ?6, ?7, ?8, ?9, ?10, 1, ?11)",
+                vertex_count, face_count, bbox_json, orientation_notes, sha256, active, created_at,
+                source_filename, reconstruction_status, processing_json
+             ) VALUES (?1, ?2, 'Original import', ?3, ?4, 'original', ?5, ?6, ?7, ?8, ?9, ?10, 1, ?11, ?12, ?13, ?14)",
             params![
                 mesh_id,
                 id,
@@ -586,23 +604,14 @@ impl Db {
                 "Original imported file. Later processing writes a separate copy.",
                 hash,
                 now(),
+                source_name,
+                reconstruction,
+                processing,
             ],
         ) {
             let _ = fs::remove_dir_all(&dir);
             return Err(err.to_string());
         }
-        tx.execute(
-            "UPDATE specimen_meshes
-             SET source_filename = ?1, reconstruction_status = ?2, processing_json = ?3
-             WHERE id = ?4",
-            params![
-                source_name,
-                reconstruction,
-                json!({"steps": [{"action": "archive_original", "note": "The source file was copied. It was not cleaned, decimated, or aligned."}]}).to_string(),
-                mesh_id
-            ],
-        )
-        .map_err(|err| err.to_string())?;
         tx.commit().map_err(|err| {
             let _ = fs::remove_dir_all(&dir);
             err.to_string()
@@ -629,71 +638,94 @@ impl Db {
                     .into(),
             );
         }
-        if format != "drc" {
-            let mut temp = std::env::temp_dir();
-            temp.push(format!("hominin-processed-{}.{}", new_id("tmp"), format));
-            fs::write(&temp, &bytes).map_err(|err| err.to_string())?;
-            let report = inspect::inspect_path(&temp, None)?;
-            let _ = fs::remove_file(&temp);
-            if !report.errors.is_empty() {
-                return Err(report.errors.join(" "));
-            }
+        let report = inspect::inspect_bytes(format, &bytes)?;
+        if !report.errors.is_empty() {
+            return Err(report.errors.join(" "));
         }
-        let dir = paths.imported_dir(&input.specimen_id);
+        let scale = match input.scale_mm {
+            Some(value) => {
+                let s = finite(value, "Millimeter scale")?;
+                if !(1e-6..1_000_000.0).contains(&s) {
+                    return Err("Millimeter scale must be greater than zero and less than 1000000.".into());
+                }
+                s
+            }
+            None => 1.0,
+        };
+        let label = clean(&input.label, 160);
+        if label.is_empty() {
+            return Err("A processed copy needs a label.".into());
+        }
+        let dir = paths.imported_dir(&input.specimen_id)?;
         fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
-        let file_name = format!("processed-{}.{}", now().replace(':', "-"), format);
+        let file_name = format!("processed-{}.{}", file_stamp(), format);
         let dest = dir.join(&file_name);
         fs::write(&dest, &bytes).map_err(|err| err.to_string())?;
         let relative = format!("specimens/imported/{}/{file_name}", input.specimen_id);
         let mesh_id = new_id("mesh");
-        let tx = self.conn.unchecked_transaction().map_err(|err| err.to_string())?;
-        if input.make_active {
+        let bbox = match (report.bbox_min, report.bbox_max) {
+            (Some(min), Some(max)) => Some(json!({"min": min, "max": max}).to_string()),
+            _ => None,
+        };
+        let result = (|| -> AppResult<()> {
+            let tx = self.conn.unchecked_transaction().map_err(|err| err.to_string())?;
+            if input.make_active {
+                tx.execute(
+                    "UPDATE specimen_meshes SET active = 0 WHERE specimen_id = ?1",
+                    params![input.specimen_id],
+                )
+                .map_err(|err| err.to_string())?;
+            }
+            let parent: Option<String> = tx
+                .query_row(
+                    "SELECT id FROM specimen_meshes
+                     WHERE specimen_id = ?1 AND role IN ('original', 'schematic_illustration')
+                     ORDER BY created_at LIMIT 1",
+                    params![input.specimen_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|err| err.to_string())?;
+            let processing = json!({
+                "steps": [{
+                    "action": "working_copy",
+                    "parentMeshId": parent,
+                    "note": "The archived original was not overwritten."
+                }]
+            })
+            .to_string();
             tx.execute(
-                "UPDATE specimen_meshes SET active = 0 WHERE specimen_id = ?1",
-                params![input.specimen_id],
+                "INSERT INTO specimen_meshes(
+                    id, specimen_id, label, relative_path, format, role, scale_mm,
+                    vertex_count, face_count, bbox_json, orientation_notes, sha256, active, created_at,
+                    parent_mesh_id, reconstruction_status, processing_json
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, 'processed', ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 'working_copy', ?15)",
+                params![
+                    mesh_id,
+                    input.specimen_id,
+                    label,
+                    relative,
+                    format,
+                    scale,
+                    (report.format != "drc").then_some(report.vertex_count as i64),
+                    (report.format != "drc").then_some(report.face_count as i64),
+                    bbox,
+                    "Processed copy. The archived original file was not modified.",
+                    sha256_bytes(&bytes),
+                    input.make_active,
+                    now(),
+                    parent,
+                    processing,
+                ],
             )
             .map_err(|err| err.to_string())?;
+            tx.commit().map_err(|err| err.to_string())?;
+            Ok(())
+        })();
+        if let Err(err) = result {
+            let _ = fs::remove_file(&dest);
+            return Err(err);
         }
-        tx.execute(
-            "INSERT INTO specimen_meshes(
-                id, specimen_id, label, relative_path, format, role, scale_mm,
-                vertex_count, face_count, bbox_json, orientation_notes, sha256, active, created_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, 'processed', 1, NULL, NULL, NULL, ?6, ?7, ?8, ?9)",
-            params![
-                mesh_id,
-                input.specimen_id,
-                clean(&input.label, 160),
-                relative,
-                format,
-                "Processed copy. The archived original file was not modified.",
-                sha256_bytes(&bytes),
-                input.make_active,
-                now(),
-            ],
-        )
-        .map_err(|err| err.to_string())?;
-        let parent: Option<String> = tx
-            .query_row(
-                "SELECT id FROM specimen_meshes
-                 WHERE specimen_id = ?1 AND id != ?2 AND role IN ('original', 'schematic_illustration')
-                 ORDER BY created_at LIMIT 1",
-                params![input.specimen_id, mesh_id],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|err| err.to_string())?;
-        tx.execute(
-            "UPDATE specimen_meshes
-             SET parent_mesh_id = ?1, reconstruction_status = 'working_copy', processing_json = ?2
-             WHERE id = ?3",
-            params![
-                parent,
-                json!({"steps": [{"action": "working_copy", "parentMeshId": parent, "note": "The archived original was not overwritten."}]}).to_string(),
-                mesh_id
-            ],
-        )
-        .map_err(|err| err.to_string())?;
-        tx.commit().map_err(|err| err.to_string())?;
         Ok(mesh_id)
     }
 
@@ -737,7 +769,7 @@ impl Db {
         if &bytes[0..8] != b"\x89PNG\r\n\x1a\n" {
             return Err("Thumbnails must be PNG files.".into());
         }
-        let path = paths.thumbnail(specimen_id);
+        let path = paths.thumbnail(specimen_id)?;
         fs::write(&path, bytes).map_err(|err| err.to_string())?;
         Ok(path.display().to_string())
     }
@@ -979,6 +1011,9 @@ impl Db {
         }
         if let Some(specimen_id) = &input.specimen_id {
             self.specimen_exists(specimen_id)?;
+        }
+        if let Some(comparison_id) = &input.comparison_id {
+            self.comparison_exists(comparison_id)?;
         }
         let position = if let Some(point) = input.position {
             for (value, axis) in point.iter().zip(["x", "y", "z"]) {
@@ -1228,8 +1263,29 @@ impl Db {
         if specimen_id.is_none() && taxon_id.is_none() {
             return Err("Link the reference to a specimen or a taxon.".into());
         }
+        let ref_exists: Option<String> = self
+            .conn
+            .query_row("SELECT id FROM reference_docs WHERE id = ?1", params![reference_id], |row| row.get(0))
+            .optional()
+            .map_err(|err| err.to_string())?;
+        if ref_exists.is_none() {
+            return Err("That reference is not stored.".into());
+        }
         if let Some(specimen_id) = specimen_id {
             self.specimen_exists(specimen_id)?;
+        }
+        let already: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT id FROM reference_links
+                 WHERE reference_id = ?1 AND specimen_id IS ?2 AND taxon_id IS ?3 LIMIT 1",
+                params![reference_id, specimen_id, taxon_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|err| err.to_string())?;
+        if already.is_some() {
+            return Ok(());
         }
         self.conn
             .execute(
@@ -1245,9 +1301,16 @@ impl Db {
         if title.is_empty() {
             return Err("Enter the document title. The file name is not stored as a bibliographic title unless you keep it.".into());
         }
+        if let Some(specimen_id) = &input.specimen_id {
+            self.specimen_exists(specimen_id)?;
+        }
         let source = Path::new(&input.source_path);
         if !source.is_file() {
             return Err("The PDF file does not exist.".into());
+        }
+        let meta = fs::metadata(source).map_err(|err| err.to_string())?;
+        if meta.len() > 80_000_000 {
+            return Err("PDFs larger than 80 MB are not imported.".into());
         }
         let bytes = fs::read(source).map_err(|err| err.to_string())?;
         if bytes.len() > 80_000_000 {
@@ -1259,13 +1322,16 @@ impl Db {
         let id = new_id("ref");
         let dest = paths.root.join("research").join(format!("{id}.pdf"));
         fs::write(&dest, &bytes).map_err(|err| err.to_string())?;
-        let (full_text, text_status, extra_note) = match pdf_extract::extract_text(&dest) {
-            Ok(text) if text.trim().is_empty() => (
+        let extracted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            pdf_extract::extract_text(&dest)
+        }));
+        let (full_text, text_status, extra_note) = match extracted {
+            Ok(Ok(text)) if text.trim().is_empty() => (
                 None,
                 "no_text",
                 "No extractable text was found. The PDF is stored locally and is not claimed to be indexed.".to_string(),
             ),
-            Ok(text) => {
+            Ok(Ok(text)) => {
                 let trimmed: String = text.chars().take(2_000_000).collect();
                 let note = if text.chars().count() > trimmed.chars().count() {
                     "Extracted text was truncated at 2,000,000 characters.".to_string()
@@ -1274,15 +1340,21 @@ impl Db {
                 };
                 (Some(trimmed), "full_text_indexed", note)
             }
-            Err(err) => (
+            Ok(Err(err)) => (
                 None,
                 "extraction_failed",
                 format!("Text extraction failed ({err}). The PDF is stored. Its contents were not indexed."),
             ),
+            Err(_) => (
+                None,
+                "extraction_failed",
+                "Text extraction encountered a malformed PDF structure. The PDF is stored locally, and its contents were not indexed.".to_string(),
+            ),
         };
         let relative = format!("research/{id}.pdf");
-        self.conn
-            .execute(
+        let saved = (|| -> AppResult<()> {
+            let tx = self.conn.unchecked_transaction().map_err(|err| err.to_string())?;
+            tx.execute(
                 "INSERT INTO reference_docs(
                     id, doc_type, title, authors, year, venue, doi, url, abstract, citation,
                     local_path, full_text, reliability_notes, text_status, created_at
@@ -1302,22 +1374,33 @@ impl Db {
                 ],
             )
             .map_err(|err| err.to_string())?;
-        if let Some(specimen_id) = &input.specimen_id {
-            self.link_reference(&id, Some(specimen_id), None)?;
+            if let Some(specimen_id) = &input.specimen_id {
+                tx.execute(
+                    "INSERT INTO reference_links(id, reference_id, specimen_id, taxon_id) VALUES (?1, ?2, ?3, NULL)",
+                    params![new_id("link"), id, specimen_id],
+                )
+                .map_err(|err| err.to_string())?;
+            }
+            tx.commit().map_err(|err| err.to_string())?;
+            Ok(())
+        })();
+        if let Err(err) = saved {
+            let _ = fs::remove_file(&dest);
+            return Err(err);
         }
         self.reindex_references()?;
         Ok(id)
     }
 
     fn fts_query(query: &str) -> String {
-    query
-        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
-        .filter(|term| !term.is_empty() && *term != "AND" && *term != "OR" && *term != "NOT")
-        .take(12)
-        .map(|term| format!("\"{term}\""))
-        .collect::<Vec<_>>()
-        .join(" AND ")
-}
+        query
+            .split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
+            .filter(|term| !term.is_empty() && *term != "AND" && *term != "OR" && *term != "NOT")
+            .take(12)
+            .map(|term| format!("\"{}\"", term.replace('"', "")))
+            .collect::<Vec<_>>()
+            .join(" AND ")
+    }
 
 pub fn search_references(&self, paths: &AppPaths, query: &str) -> AppResult<Vec<ReferenceDto>> {
         let fts = Self::fts_query(query);
@@ -1351,9 +1434,13 @@ pub fn search_references(&self, paths: &AppPaths, query: &str) -> AppResult<Vec<
             .map_err(|err| err.to_string())?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|err| err.to_string())?;
-        ids.into_iter()
-            .map(|id| self.reference(paths, &id).map(|item| item.expect("reference id exists")))
-            .collect()
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(item) = self.reference(paths, &id)? {
+                out.push(item);
+            }
+        }
+        Ok(out)
     }
 
     pub fn reference(&self, paths: &AppPaths, id: &str) -> AppResult<Option<ReferenceDto>> {
@@ -1391,7 +1478,7 @@ pub fn search_references(&self, paths: &AppPaths, query: &str) -> AppResult<Vec<
         let absolute = row
             .10
             .as_ref()
-            .map(|relative| paths.root.join(relative))
+            .and_then(|relative| paths.resolve_relative(relative).ok())
             .filter(|path| path.exists())
             .map(|path| path.display().to_string());
         Ok(Some(ReferenceDto {
@@ -1727,6 +1814,12 @@ pub fn search_references(&self, paths: &AppPaths, query: &str) -> AppResult<Vec<
             return Err("The backup file does not exist.".into());
         }
         let check = Connection::open(source).map_err(|err| format!("The file is not a readable database: {err}"))?;
+        let integrity: String = check
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .map_err(|err| format!("Could not verify backup integrity: {err}"))?;
+        if integrity != "ok" {
+            return Err(format!("The backup failed integrity check ({integrity}) and was not restored."));
+        }
         let version: Option<i64> = check
             .query_row(
                 "SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1",
@@ -1739,7 +1832,7 @@ pub fn search_references(&self, paths: &AppPaths, query: &str) -> AppResult<Vec<
             return Err("The file has no Hominin Lab schema version, so it was not restored.".into());
         }
         drop(check);
-        let safety = paths.backups().join(format!("pre-restore-{}.db", now().replace(':', "-")));
+        let safety = paths.backups().join(format!("pre-restore-{}.db", file_stamp()));
         self.backup_to(&safety)?;
         let source_conn = Connection::open(source).map_err(|err| err.to_string())?;
         {
@@ -1749,6 +1842,13 @@ pub fn search_references(&self, paths: &AppPaths, query: &str) -> AppResult<Vec<
                 .step(-1)
                 .map_err(|err| format!("Restore failed: {err}"))?;
         }
+        drop(source_conn);
+        self.conn
+            .execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;")
+            .map_err(|err| err.to_string())?;
+        apply_migrations(&self.conn)?;
+        install_schematics(self, paths)?;
+        self.reindex_references()?;
         Ok(())
     }
 
@@ -1836,7 +1936,12 @@ pub fn search_references(&self, paths: &AppPaths, query: &str) -> AppResult<Vec<
         }).map_err(|err| err.to_string())?;
         rows.map(|row| {
             let (id, title, disclaimer, layout) = row.map_err(|err| err.to_string())?;
-            Ok(PhylogenyViewDto { id, title, disclaimer, layout: parse_json(&layout) })
+            Ok(PhylogenyViewDto {
+                id,
+                title,
+                disclaimer,
+                layout: normalize_phylogeny_layout(parse_json(&layout)),
+            })
         }).collect()
     }
 
@@ -1906,10 +2011,62 @@ pub fn search_references(&self, paths: &AppPaths, query: &str) -> AppResult<Vec<
             .map_err(|err| err.to_string())
     }
 
+    pub fn mesh_by_id(&self, paths: &AppPaths, mesh_id: &str) -> AppResult<MeshDto> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT id, label, format, role, scale_mm, vertex_count, face_count, bbox_json,
+                        orientation_notes, sha256, active, relative_path,
+                        source_filename, reconstruction_status, parent_mesh_id
+                 FROM specimen_meshes WHERE id = ?1",
+                params![mesh_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, f64>(4)?,
+                        row.get::<_, Option<i64>>(5)?,
+                        row.get::<_, Option<i64>>(6)?,
+                        row.get::<_, Option<String>>(7)?,
+                        row.get::<_, Option<String>>(8)?,
+                        row.get::<_, Option<String>>(9)?,
+                        row.get::<_, i64>(10)?,
+                        row.get::<_, String>(11)?,
+                        row.get::<_, Option<String>>(12)?,
+                        row.get::<_, String>(13)?,
+                        row.get::<_, Option<String>>(14)?,
+                    ))
+                },
+            )
+            .map_err(|_| "That mesh is not in the library.".to_string())?;
+        let absolute = paths.resolve_relative(&row.11)?;
+        Ok(MeshDto {
+            id: row.0,
+            label: row.1,
+            format: row.2,
+            role: row.3,
+            scale_mm: row.4,
+            vertex_count: row.5,
+            face_count: row.6,
+            bbox: row.7.as_deref().map(parse_json),
+            orientation_notes: row.8,
+            sha256: row.9,
+            active: row.10 == 1,
+            absolute_path: absolute.display().to_string(),
+            relative_path: row.11,
+            source_filename: row.12,
+            reconstruction_status: row.13,
+            parent_mesh_id: row.14,
+        })
+    }
+
     fn meshes(&self, paths: &AppPaths, specimen_id: &str) -> AppResult<Vec<MeshDto>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, label, format, role, scale_mm, vertex_count, face_count, bbox_json,
-                    orientation_notes, sha256, active, relative_path
+                    orientation_notes, sha256, active, relative_path,
+                    source_filename, reconstruction_status, parent_mesh_id
              FROM specimen_meshes WHERE specimen_id = ?1 ORDER BY created_at",
         ).map_err(|err| err.to_string())?;
         let rows = stmt.query_map(params![specimen_id], |row| {
@@ -1926,12 +2083,18 @@ pub fn search_references(&self, paths: &AppPaths, query: &str) -> AppResult<Vec<
                 row.get::<_, Option<String>>(9)?,
                 row.get::<_, i64>(10)?,
                 row.get::<_, String>(11)?,
+                row.get::<_, Option<String>>(12)?,
+                row.get::<_, String>(13)?,
+                row.get::<_, Option<String>>(14)?,
             ))
         }).map_err(|err| err.to_string())?;
         let mut meshes = Vec::new();
         for row in rows {
             let row = row.map_err(|err| err.to_string())?;
-            let absolute = paths.root.join(&row.11);
+            let absolute = paths
+                .resolve_relative(&row.11)
+                .map(|path| path.display().to_string())
+                .unwrap_or_default();
             meshes.push(MeshDto {
                 id: row.0,
                 label: row.1,
@@ -1944,8 +2107,11 @@ pub fn search_references(&self, paths: &AppPaths, query: &str) -> AppResult<Vec<
                 orientation_notes: row.8,
                 sha256: row.9,
                 active: row.10 == 1,
-                absolute_path: absolute.display().to_string(),
+                absolute_path: absolute,
                 relative_path: row.11,
+                source_filename: row.12,
+                reconstruction_status: row.13,
+                parent_mesh_id: row.14,
             });
         }
         Ok(meshes)
@@ -1953,7 +2119,7 @@ pub fn search_references(&self, paths: &AppPaths, query: &str) -> AppResult<Vec<
 
     fn landmarks(&self, specimen_id: &str) -> AppResult<Vec<LandmarkDto>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, name, side, x, y, z, description, placement_method, confidence, reference_note
+            "SELECT id, name, side, x, y, z, description, placement_method, confidence, reference_note, landmark_class
              FROM anatomical_landmarks WHERE specimen_id = ?1 ORDER BY name, side",
         ).map_err(|err| err.to_string())?;
         let rows = stmt.query_map(params![specimen_id], |row| {
@@ -1969,6 +2135,7 @@ pub fn search_references(&self, paths: &AppPaths, query: &str) -> AppResult<Vec<
                 placement_method: row.get(7)?,
                 confidence: row.get(8)?,
                 reference_note: row.get(9)?,
+                landmark_class: row.get(10)?,
                 placed: x.is_some(),
             })
         }).map_err(|err| err.to_string())?;
@@ -2109,35 +2276,37 @@ pub fn search_references(&self, paths: &AppPaths, query: &str) -> AppResult<Vec<
     }
 }
 
+fn apply_migrations(conn: &Connection) -> AppResult<()> {
+    conn.execute_batch(include_str!("../../migrations/001_init.sql"))
+        .map_err(|err| format!("Database migration failed: {err}"))?;
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (1, ?1)",
+        params![now()],
+    )
+    .map_err(|err| err.to_string())?;
+    let version: i64 = conn
+        .query_row("SELECT COALESCE(MAX(version), 0) FROM schema_migrations", [], |row| row.get(0))
+        .map_err(|err| err.to_string())?;
+    if version < 2 {
+        let tx = conn.unchecked_transaction().map_err(|err| err.to_string())?;
+        tx.execute_batch(include_str!("../../migrations/002_morphometrics.sql"))
+            .map_err(|err| format!("Morphometrics migration failed: {err}"))?;
+        tx.execute(
+            "INSERT INTO schema_migrations(version, applied_at) VALUES (2, ?1)",
+            params![now()],
+        )
+        .map_err(|err| err.to_string())?;
+        tx.commit().map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
 fn connect(path: &Path) -> AppResult<Db> {
     let conn = Connection::open(path).map_err(|err| format!("Could not open the database: {err}"))?;
     conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;")
         .map_err(|err| err.to_string())?;
+    apply_migrations(&conn)?;
     let db = Db { conn };
-    db.conn
-        .execute_batch(include_str!("../../migrations/001_init.sql"))
-        .map_err(|err| format!("Database migration failed: {err}"))?;
-    db.conn
-        .execute(
-            "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (1, ?1)",
-            params![now()],
-        )
-        .map_err(|err| err.to_string())?;
-    let version: i64 = db
-        .conn
-        .query_row("SELECT COALESCE(MAX(version), 0) FROM schema_migrations", [], |row| row.get(0))
-        .map_err(|err| err.to_string())?;
-    if version < 2 {
-        db.conn
-            .execute_batch(include_str!("../../migrations/002_morphometrics.sql"))
-            .map_err(|err| format!("Morphometrics migration failed: {err}"))?;
-        db.conn
-            .execute(
-                "INSERT INTO schema_migrations(version, applied_at) VALUES (2, ?1)",
-                params![now()],
-            )
-            .map_err(|err| err.to_string())?;
-    }
     let integrity: String = db
         .conn
         .query_row("PRAGMA integrity_check", [], |row| row.get(0))
@@ -2155,6 +2324,51 @@ fn connect(path: &Path) -> AppResult<Db> {
         )
         .map_err(|err| err.to_string())?;
     Ok(db)
+}
+
+fn normalize_phylogeny_layout(mut value: Value) -> Value {
+    if let Some(nodes) = value.get_mut("nodes").and_then(|v| v.as_array_mut()) {
+        for node in nodes {
+            if let Some(obj) = node.as_object_mut() {
+                if !obj.contains_key("taxonId") {
+                    if let Some(id) = obj.get("taxon_id").cloned() {
+                        obj.insert("taxonId".into(), id);
+                    }
+                }
+            }
+        }
+    }
+    value
+}
+
+fn copy_gltf_companions(source: &Path, bytes: &[u8], dest_dir: &Path) -> AppResult<()> {
+    let uris = inspect::gltf_external_uris(bytes)?;
+    if uris.is_empty() {
+        return Ok(());
+    }
+    let source_dir = source
+        .parent()
+        .ok_or("Could not resolve the folder containing the glTF file.")?;
+    let mut total_bytes: u64 = 0;
+    for uri in uris {
+        let src = crate::security::join_under(source_dir, &uri)?;
+        if !src.is_file() {
+            return Err(format!(
+                "The glTF references companion file '{uri}', which was not found beside the glTF."
+            ));
+        }
+        let meta = fs::metadata(&src).map_err(|err| err.to_string())?;
+        total_bytes = total_bytes.saturating_add(meta.len());
+        if total_bytes > 500_000_000 {
+            return Err("glTF companion buffers exceed the 500 MB limit.".into());
+        }
+        let dst = dest_dir.join(&uri);
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+        }
+        fs::copy(&src, &dst).map_err(|err| format!("Could not copy companion '{uri}': {err}"))?;
+    }
+    Ok(())
 }
 
 fn parse_json(text: &str) -> Value {
@@ -2530,6 +2744,149 @@ mod tests {
         db.backup_to(&dest).unwrap();
         let copy = Db::open(&dest).unwrap();
         assert!(copy.specimen(&paths, "spec-tm266").is_ok() || copy.meta("seed_version").unwrap().is_some());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn phylogeny_views_normalize_taxon_id_and_fts_handles_unicode() {
+        let (root, db, paths) = temp_db();
+        let views = db.views().unwrap();
+        assert!(!views.is_empty());
+        for view in &views {
+            let nodes = view.layout["nodes"].as_array().unwrap();
+            assert!(!nodes.is_empty());
+            for node in nodes {
+                assert!(
+                    node["taxonId"].as_str().is_some_and(|s| !s.is_empty()),
+                    "missing camelCase taxonId in view {}",
+                    view.id
+                );
+            }
+        }
+        let ref_id = db
+            .save_reference(
+                &paths,
+                &ReferenceInput {
+                    id: None,
+                    doc_type: "journal_article".into(),
+                    title: "Toumaï cranial morphology study".into(),
+                    authors: Some("Musée Lab".into()),
+                    year: Some(2024),
+                    venue: None,
+                    doi: None,
+                    url: None,
+                    citation: None,
+                    reliability_notes: None,
+                },
+            )
+            .unwrap();
+        let hits = db.search_references(&paths, "Toumaï").unwrap();
+        assert!(hits.iter().any(|item| item.id == ref_id));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn processed_mesh_preserves_original_and_records_counts() {
+        let (root, db, paths) = temp_db();
+        let mut stl = vec![0_u8; 84 + 50];
+        stl[80..84].copy_from_slice(&1_u32.to_le_bytes());
+        stl[96..100].copy_from_slice(&10_f32.to_le_bytes());
+        stl[112..116].copy_from_slice(&10_f32.to_le_bytes());
+        let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &stl);
+        let proc_id = db
+            .save_processed(
+                &paths,
+                &ProcessedMeshInput {
+                    specimen_id: "spec-tm266".into(),
+                    format: "stl".into(),
+                    label: "Decimated copy".into(),
+                    bytes_base64: encoded,
+                    make_active: false,
+                    scale_mm: Some(1.0),
+                },
+            )
+            .unwrap();
+        let spec = db.specimen(&paths, "spec-tm266").unwrap();
+        let processed = spec.meshes.iter().find(|m| m.id == proc_id).unwrap();
+        assert_eq!(processed.vertex_count, Some(3));
+        assert_eq!(processed.face_count, Some(1));
+        assert_eq!(processed.reconstruction_status, "working_copy");
+        assert!(processed.parent_mesh_id.is_some());
+        assert!(spec.meshes.iter().any(|m| m.role == "schematic_illustration" && m.active));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn corrupt_db_quarantines_and_restore_rejects_garbage() {
+        let root = std::env::temp_dir().join(format!("hominin-corrupt-{}", uuid::Uuid::new_v4()));
+        let paths = AppPaths::under(root.clone()).unwrap();
+        fs::write(paths.database(), b"not a valid sqlite database").unwrap();
+        let mut db = Db::open(&paths.database()).unwrap();
+        db.seed(&paths).unwrap();
+        assert!(db.meta("recovery").unwrap().is_some());
+
+        let bad_backup = paths.backups().join("broken.db");
+        fs::write(&bad_backup, b"corrupted bytes").unwrap();
+        assert!(db.restore_from(&paths, &bad_backup).is_err());
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn gltf_import_copies_companion_bin_and_rejects_negative_age() {
+        let (root, db, paths) = temp_db();
+        let staging = root.join("staging");
+        fs::create_dir_all(&staging).unwrap();
+        let mut bin = Vec::new();
+        for v in [0.0_f32, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0] {
+            bin.extend_from_slice(&v.to_le_bytes());
+        }
+        fs::write(staging.join("mesh.bin"), &bin).unwrap();
+        let gltf = serde_json::json!({
+            "asset": {"version": "2.0"},
+            "buffers": [{"uri": "mesh.bin", "byteLength": bin.len()}],
+            "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": bin.len()}],
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [10, 10, 0]}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}]
+        });
+        let gltf_path = staging.join("skull.gltf");
+        fs::write(&gltf_path, gltf.to_string()).unwrap();
+
+        let bad_age = ImportRequest {
+            source_path: gltf_path.display().to_string(),
+            taxon: "Homo erectus".into(),
+            common_name: None,
+            specimen_code: Some("GLTF-1".into()),
+            specimen_type: "cranium".into(),
+            scale_mm: 1.0,
+            age_min_ma: Some(-1.0),
+            age_max_ma: Some(1.0),
+            age_basis: "estimated".into(),
+            age_notes: None,
+            license_name: None,
+            attribution: None,
+            source_url: None,
+            redistribution_allowed: false,
+            verification_status: "user_imported_unverified".into(),
+            morphology_json: None,
+            acknowledge_duplicate: false,
+            unidentified: false,
+            repository: None,
+            original_creator: None,
+            reconstruction_status: None,
+        };
+        assert!(db.import_specimen(&paths, &bad_age).is_err());
+
+        let valid = ImportRequest {
+            age_min_ma: None,
+            age_max_ma: None,
+            age_basis: "unknown".into(),
+            ..bad_age
+        };
+        let outcome = db.import_specimen(&paths, &valid).unwrap();
+        assert_eq!(outcome.status, "imported");
+        let spec_id = outcome.specimen_id.unwrap();
+        assert!(paths.imported_dir(&spec_id).unwrap().join("mesh.bin").is_file());
         let _ = fs::remove_dir_all(root);
     }
 }

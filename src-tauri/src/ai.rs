@@ -201,7 +201,15 @@ pub async fn converse(
                     json!({"conversationId": conversation_id, "message": "The provider did not answer. Retrying once."}),
                 );
                 tokio::time::sleep(Duration::from_millis(400)).await;
-                send_chat(&provider, http, &body, timeout, &cancel).await?
+                match send_chat(&provider, http, &body, timeout, &cancel).await {
+                    Ok(response) => response,
+                    Err(retry_err) => {
+                        let caps = provider.capabilities.clone();
+                        let _ = with_db(&app, |db| db.mark_provider(&provider.id, false, Some(&retry_err), caps.as_ref()));
+                        let _ = app.emit("ai-error", json!({"conversationId": conversation_id, "message": retry_err}));
+                        return Ok(());
+                    }
+                }
             }
             Err(err) if include_tools && tool_rejection(&err) => {
                 include_tools = false;
@@ -241,6 +249,13 @@ pub async fn converse(
             return Ok(());
         }
         if tool_calls.as_array().is_none_or(|calls| calls.is_empty()) {
+            if text.trim().is_empty() {
+                let _ = app.emit(
+                    "ai-error",
+                    json!({"conversationId": conversation_id, "message": "The provider returned an empty response."}),
+                );
+                return Ok(());
+            }
             let saved = text.clone();
             with_db(&app, |db| db.add_message(&conversation_id, "assistant", &saved, None))?;
             let caps = provider.capabilities.clone();
@@ -248,12 +263,29 @@ pub async fn converse(
             let _ = app.emit("ai-done", json!({"conversationId": conversation_id, "stopped": false}));
             return Ok(());
         }
+        let normalized_calls: Vec<Value> = tool_calls
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .enumerate()
+            .map(|(idx, mut call)| {
+                let name = call["function"]["name"].as_str().unwrap_or("tool").to_string();
+                let valid_id = call["id"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("call_{round}_{idx}_{name}"));
+                call["id"] = json!(valid_id);
+                call
+            })
+            .collect();
         messages.push(json!({
             "role": "assistant",
             "content": text,
-            "tool_calls": tool_calls.clone()
+            "tool_calls": normalized_calls.clone()
         }));
-        for call in tool_calls.as_array().cloned().unwrap_or_default() {
+        for call in normalized_calls {
             let name = call["function"]["name"].as_str().unwrap_or("");
             let arguments = call["function"]["arguments"].as_str().unwrap_or("{}");
             let parsed: Value = serde_json::from_str(arguments).unwrap_or(json!({}));
@@ -569,62 +601,53 @@ async fn read_stream(
     cancel: &CancellationToken,
 ) -> AppResult<(String, Value)> {
     let mut stream = response.bytes_stream();
-    let mut buffer = String::new();
+    let mut raw_buf: Vec<u8> = Vec::new();
+    let mut raw_full: Vec<u8> = Vec::new();
+    let mut saw_sse = false;
     let mut text = String::new();
     let mut calls: Vec<Value> = Vec::new();
+
+    let handle_line = |line: &str, saw_sse: &mut bool, text: &mut String, calls: &mut Vec<Value>| {
+        if let Some(data) = line.strip_prefix("data:") {
+            *saw_sse = true;
+            let data = data.trim();
+            if data == "[DONE]" || data.is_empty() {
+                return;
+            }
+            let parsed: Value = match serde_json::from_str(data) {
+                Ok(value) => value,
+                Err(_) => return,
+            };
+            consume_choice(&parsed, app, conversation_id, text, calls);
+        }
+    };
+
     loop {
         tokio::select! {
             _ = cancel.cancelled() => break,
             item = stream.next() => {
                 let Some(item) = item else { break; };
                 let chunk = item.map_err(|err| err.to_string())?;
-                buffer.push_str(&String::from_utf8_lossy(&chunk));
-                while let Some(index) = buffer.find('\n') {
-                    let line = buffer[..index].trim().to_string();
-                    buffer.replace_range(..index + 1, "");
-                    if let Some(data) = line.strip_prefix("data:") {
-                        let data = data.trim();
-                        if data == "[DONE]" {
-                            continue;
-                        }
-                        if data.is_empty() {
-                            continue;
-                        }
-                        let parsed: Value = match serde_json::from_str(data) {
-                            Ok(value) => value,
-                            Err(_) => continue,
-                        };
-                        if let Some(delta) = parsed["choices"][0]["delta"].as_object() {
-                            if let Some(piece) = delta.get("content").and_then(|value| value.as_str()) {
-                                text.push_str(piece);
-                                let _ = app.emit("ai-token", json!({"conversationId": conversation_id, "text": piece}));
-                            }
-                            if let Some(tool_calls) = delta.get("tool_calls").and_then(|value| value.as_array()) {
-                                for call in tool_calls {
-                                    let index = call["index"].as_u64().unwrap_or(0) as usize;
-                                    while calls.len() <= index {
-                                        calls.push(json!({"id": "", "type": "function", "function": {"name": "", "arguments": ""}}));
-                                    }
-                                    if let Some(id) = call["id"].as_str() {
-                                        calls[index]["id"] = json!(id);
-                                    }
-                                    if let Some(name) = call["function"]["name"].as_str() {
-                                        let existing = calls[index]["function"]["name"].as_str().unwrap_or("");
-                                        calls[index]["function"]["name"] = json!(format!("{existing}{name}"));
-                                    }
-                                    if let Some(arguments) = call["function"]["arguments"].as_str() {
-                                        let existing = calls[index]["function"]["arguments"].as_str().unwrap_or("");
-                                        calls[index]["function"]["arguments"] = json!(format!("{existing}{arguments}"));
-                                    }
-                                }
-                            }
-                        } else if let Some(piece) = parsed["choices"][0]["message"]["content"].as_str() {
-                            text.push_str(piece);
-                            let _ = app.emit("ai-token", json!({"conversationId": conversation_id, "text": piece}));
-                        }
-                    }
+                if !saw_sse && raw_full.len() < 1_000_000 {
+                    raw_full.extend_from_slice(&chunk);
+                }
+                raw_buf.extend_from_slice(&chunk);
+                while let Some(pos) = raw_buf.iter().position(|&b| b == b'\n') {
+                    let line_bytes: Vec<u8> = raw_buf.drain(..=pos).collect();
+                    let line = String::from_utf8_lossy(&line_bytes);
+                    handle_line(line.trim(), &mut saw_sse, &mut text, &mut calls);
                 }
             }
+        }
+    }
+    if !raw_buf.is_empty() {
+        let line = String::from_utf8_lossy(&raw_buf);
+        handle_line(line.trim(), &mut saw_sse, &mut text, &mut calls);
+    }
+    // Fallback for OpenAI-compatible servers that ignore stream=true and return a single JSON body.
+    if !saw_sse && text.is_empty() && calls.is_empty() && !raw_full.is_empty() {
+        if let Ok(parsed) = serde_json::from_slice::<Value>(&raw_full) {
+            consume_choice(&parsed, app, conversation_id, &mut text, &mut calls);
         }
     }
     let calls = calls
@@ -632,6 +655,52 @@ async fn read_stream(
         .filter(|call| !call["function"]["name"].as_str().unwrap_or("").is_empty())
         .collect::<Vec<_>>();
     Ok((text, Value::Array(calls)))
+}
+
+fn consume_choice(
+    parsed: &Value,
+    app: &AppHandle,
+    conversation_id: &str,
+    text: &mut String,
+    calls: &mut Vec<Value>,
+) {
+    if let Some(delta) = parsed["choices"][0]["delta"].as_object() {
+        if let Some(piece) = delta.get("content").and_then(|value| value.as_str()) {
+            text.push_str(piece);
+            let _ = app.emit("ai-token", json!({"conversationId": conversation_id, "text": piece}));
+        }
+        if let Some(tool_calls) = delta.get("tool_calls").and_then(|value| value.as_array()) {
+            for call in tool_calls {
+                let index = call["index"].as_u64().unwrap_or(0) as usize;
+                while calls.len() <= index {
+                    calls.push(json!({"id": "", "type": "function", "function": {"name": "", "arguments": ""}}));
+                }
+                if let Some(id) = call["id"].as_str() {
+                    if !id.is_empty() {
+                        calls[index]["id"] = json!(id);
+                    }
+                }
+                if let Some(name) = call["function"]["name"].as_str() {
+                    let existing = calls[index]["function"]["name"].as_str().unwrap_or("");
+                    calls[index]["function"]["name"] = json!(format!("{existing}{name}"));
+                }
+                if let Some(arguments) = call["function"]["arguments"].as_str() {
+                    let existing = calls[index]["function"]["arguments"].as_str().unwrap_or("");
+                    calls[index]["function"]["arguments"] = json!(format!("{existing}{arguments}"));
+                }
+            }
+        }
+    } else if let Some(message) = parsed["choices"][0]["message"].as_object() {
+        if let Some(piece) = message.get("content").and_then(|value| value.as_str()) {
+            text.push_str(piece);
+            let _ = app.emit("ai-token", json!({"conversationId": conversation_id, "text": piece}));
+        }
+        if let Some(tool_calls) = message.get("tool_calls").and_then(|value| value.as_array()) {
+            for call in tool_calls {
+                calls.push(call.clone());
+            }
+        }
+    }
 }
 
 fn req_id(args: &Value, key: &str) -> AppResult<String> {
@@ -644,10 +713,7 @@ fn req_id(args: &Value, key: &str) -> AppResult<String> {
 }
 
 fn validate_id(id: &str) -> AppResult<()> {
-    if id.len() > 80 || id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) {
-        return Err("The identifier is not valid.".into());
-    }
-    Ok(())
+    crate::security::validate_id(id)
 }
 
 fn req_point(args: &Value, key: &str) -> AppResult<[f64; 3]> {
@@ -680,10 +746,7 @@ fn trim_chars(text: &str, max: usize) -> String {
 fn ollama_origin(base: &str) -> String {
     url::Url::parse(base)
         .ok()
-        .and_then(|url| {
-            let host = url.host_str()?;
-            let port = url.port().unwrap_or(11434);
-            Some(format!("{}://{host}:{port}", url.scheme()))
-        })
+        .map(|url| url.origin().ascii_serialization())
+        .filter(|origin| origin != "null")
         .unwrap_or_else(|| "http://127.0.0.1:11434".into())
 }

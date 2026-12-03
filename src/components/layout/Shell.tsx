@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect } from "react";
 import { api } from "../../services/api";
 import { useSession } from "../../stores/session";
@@ -39,7 +39,16 @@ export function Shell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
       const index = Number(event.key) - 1;
       if (index >= 0 && index < NAV.length) setWorkspace(NAV[index].id);
     };
@@ -48,33 +57,50 @@ export function Shell({ children }: { children: ReactNode }) {
   }, [setWorkspace]);
 
   useEffect(() => {
+    let disposed = false;
     let timer = 0;
+    const unlisteners: (() => void)[] = [];
     const save = () => {
       window.clearTimeout(timer);
       timer = window.setTimeout(async () => {
-        const win = getCurrentWindow();
-        const [position, size, maximized] = await Promise.all([
-          win.outerPosition(),
-          win.outerSize(),
-          win.isMaximized(),
-        ]);
-        await api.setSetting("window", {
-          x: position.x,
-          y: position.y,
-          width: size.width,
-          height: size.height,
-          maximized,
-        });
+        if (disposed) return;
+        try {
+          const win = getCurrentWindow();
+          const [position, size, maximized] = await Promise.all([
+            win.outerPosition(),
+            win.outerSize(),
+            win.isMaximized(),
+          ]);
+          await api.setSetting("window", {
+            x: position.x,
+            y: position.y,
+            width: size.width,
+            height: size.height,
+            maximized,
+          });
+        } catch {
+          // Ignore window geometry persistence errors during close.
+        }
       }, 400);
     };
-    let unlisten: (() => void) | undefined;
-    void getCurrentWindow().onResized(save).then((fn) => {
-      unlisten = fn;
-    });
-    return () => unlisten?.();
+    const win = getCurrentWindow();
+    for (const register of [win.onResized(save), win.onMoved(save)]) {
+      void register
+        .then((fn) => {
+          if (disposed) fn();
+          else unlisteners.push(fn);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+      for (const fn of unlisteners) fn();
+    };
   }, []);
 
   useEffect(() => {
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     void getCurrentWebview()
       .onDragDropEvent((event) => {
@@ -83,20 +109,27 @@ export function Shell({ children }: { children: ReactNode }) {
         }
       })
       .then((fn) => {
-        unlisten = fn;
-      });
-    return () => unlisten?.();
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   }, []);
 
   return (
     <div className="flex h-full flex-col bg-canvas text-ink">
-      <header className="drag flex h-9 items-center gap-3 border-b border-line px-3">
-        <span className="text-[12px] tracking-wide">Hominin Lab</span>
-        <span className="text-muted">{NAV.find((item) => item.id === workspace)?.label}</span>
+      <header data-tauri-drag-region className="drag flex h-9 items-center gap-3 border-b border-line px-3">
+        <span data-tauri-drag-region className="text-[12px] tracking-wide">Hominin Lab</span>
+        <span data-tauri-drag-region className="text-muted">
+          {NAV.find((item) => item.id === workspace)?.label}
+        </span>
         <div className="no-drag ml-auto flex">
-          <WindowButton label="–" onClick={() => void getCurrentWindow().minimize()} />
-          <WindowButton label="□" onClick={() => void getCurrentWindow().toggleMaximize()} />
-          <WindowButton label="×" onClick={() => void getCurrentWindow().close()} />
+          <WindowButton label="–" title="Minimize" onClick={() => void getCurrentWindow().minimize()} />
+          <WindowButton label="□" title="Maximize" onClick={() => void getCurrentWindow().toggleMaximize()} />
+          <WindowButton label="×" title="Close" onClick={() => void getCurrentWindow().close()} />
         </div>
       </header>
       <div className="flex min-h-0 flex-1">
@@ -117,16 +150,27 @@ export function Shell({ children }: { children: ReactNode }) {
       <footer className="flex h-7 items-center gap-4 border-t border-line px-3 text-[11px] text-muted">
         <span>{online ? "Network: online" : "Network: offline"}</span>
         <span>Library and laboratory do not require the network.</span>
-        <span>{data ? `${data.storage.importedCount} imported · ${data.storage.bundledCount} catalog` : "Opening database…"}</span>
-        <span className="ml-auto truncate">{message}</span>
+        <span>
+          {data
+            ? `${data.storage.importedCount} imported · ${data.storage.bundledCount} catalog`
+            : "Opening database…"}
+        </span>
+        <span className="ml-auto truncate" title={message ?? undefined}>
+          {message}
+        </span>
       </footer>
     </div>
   );
 }
 
-function WindowButton({ label, onClick }: { label: string; onClick: () => void }) {
+function WindowButton({ label, title, onClick }: { label: string; title: string; onClick: () => void }) {
   return (
-    <button className="no-drag h-9 w-10 text-muted hover:bg-panel-2 hover:text-ink" onClick={onClick}>
+    <button
+      aria-label={title}
+      title={title}
+      className="no-drag h-9 w-10 text-muted hover:bg-panel-2 hover:text-ink"
+      onClick={onClick}
+    >
       {label}
     </button>
   );

@@ -12,45 +12,45 @@ The museum opens on the last selected specimen. Here that is La Ferrassie 1. The
 
 ## Laboratory
 
-The laboratory is the inspection bench for one specimen. Render mode, light, color, opacity, roughness, and exposure change the view of the current mesh. Exports write a new file. They do not replace the archived original. Named measurements appear only after the landmarks they need have been placed by hand. The app does not invent orbital breadth, nasal height, or any other chord from a single point.
+The laboratory is the inspection bench for one specimen. Render mode, light, color, opacity, roughness, exposure, and sagittal/transverse/coronal section planes (bounded to the loaded mesh) change the view of the current mesh. Working copies produced by cluster decimation are stored alongside the archived original so you can switch mesh versions without overwriting source bytes. Exports write a new file — including unmodified archived copies, current STL, measurements/landmarks CSV, metadata JSON, and PDF reports — and do not replace the archived original. Specimen metadata, placed landmarks, measurements, and surface notes can be edited or removed directly in the panel. Named measurements appear only after the landmarks they need have been placed by hand. The app does not invent orbital breadth, nasal height, or any other chord from a single point.
 
 ![Laboratory workspace with the schematic warning and export actions](docs/images/laboratory.png)
 
 ## Comparative
 
-Comparison starts empty. Add a specimen from the menu to open a view. Side by side and overlay are both available, and the cameras can stay synchronized. Alignment is a view matrix. Centroid alignment, Kabsch alignment, and point-to-point ICP compute that matrix. The original file stays archived. A distance from ICP is a nearest-point residual after that temporary fit. It is not a claim that two fossils are homologous or related.
+Comparison starts empty. Add up to four specimens from the menu to open a view; slots can be toggled visible, switched between render modes, manually transformed, or removed. Side by side and overlay are both available, and the cameras can stay synchronized. Alignment is a view matrix. Centroid alignment, Kabsch alignment, and spatially indexed point-to-point ICP compute that matrix. In overlay mode, nearest-point color mapping evaluates distances in the active aligned world coordinates. Saved comparison sessions can be reloaded or deleted. The original file stays archived. A distance from ICP is a nearest-point residual after that temporary fit. It is not a claim that two fossils are homologous or related.
 
 ![Comparative workspace before a second specimen is added](docs/images/comparative.png)
 
 ## Evolution
 
-The timeline draws each taxon from its stored older and younger bounds. The labels in this session are Late Miocene, Pliocene, and Pleistocene. A bar is a range, not a point date, and the chart is not a family tree. The Phylogeny tab holds three labeled views (`taxonomic_classification`, `branching_hypothesis`, `alternative_exclusions`). Those views are alternatives stored as data. The application does not collapse them into one ancestor-descendant tree.
+The timeline draws each taxon from its stored older and younger bounds directly beneath the aligned geological epoch header. The labels in this session are Late Miocene, Pliocene, and Pleistocene. A bar is a range, not a point date, and the chart is not a family tree. The Phylogeny tab renders all three labeled views (`taxonomic_classification`, `branching_hypothesis`, `alternative_exclusions`) with selectable taxon nodes. Those views are alternatives stored as data. The application does not collapse them into one ancestor-descendant tree.
 
 ![Evolution timeline with stored age ranges for the five seeded taxa](docs/images/evolution.png)
 
 ## Research
 
-Seed references are bibliographic records. The list marks each one metadata-only. Full text, page images, and a PDF are absent until you import a file yourself. Saving a note stores your note. It does not fetch the paper.
+Seed references are bibliographic records. The list marks each one metadata-only. You can enter additional local metadata records, import local PDFs (with offline text extraction and Unicode full-text search), export the reference table as CSV, and add or remove local observation notes. Full text, page images, and a PDF are absent until you import a file yourself. Saving a note or bibliographic entry stores it locally and does not fetch the paper.
 
 ![Research library of metadata-only references](docs/images/research.png)
 
 ## AI Docent
 
-The docent is attached to the selected specimen. The default provider in this session is LM Studio at `http://127.0.0.1:1234/v1`. Test connection and List models run only when you ask. If the provider is down, this page reports the error. The museum and the other workspaces keep working. Tool calls are read-only. If a morphometric result has not been stored, the tool says so, and the prompt tells the model not to invent scores, significance, or ancestry.
+The docent is attached to the selected specimen and receives the active workspace and viewer state through read-only tools. The default provider in this session is LM Studio at `http://127.0.0.1:1234/v1`. Test connection and List models run only when you ask. Conversations persist in SQLite and can be resumed, cleared, or deleted from the sidebar. If the provider is down, this page reports the error. The museum and the other workspaces keep working. Tool calls are read-only. If a morphometric result has not been stored, the tool says so, and the prompt tells the model not to invent scores, significance, or ancestry.
 
 ![AI Docent with LM Studio selected and La Ferrassie 1 attached](docs/images/docent.png)
 
 ## Library
 
-The seeded catalog has five records. Four crania have schematic meshes: TM 266-01-060-1, KNM-ER 1813, KNM-ER 3733, and La Ferrassie 1. AL 288-1 (Lucy) is a catalog record with no mesh. The fossil is a partial skeleton and the cranium is fragmentary, so the app does not substitute a complete skull. Import copies a GLB, GLTF, STL, OBJ, or Draco (`.drc`) file into the application data directory. A later decimation or export does not modify that copy. Reconstruction status on import is the importer’s declaration. The app does not inspect a file and decide that it is an original scan.
+The seeded catalog has five records. Four crania have schematic meshes: TM 266-01-060-1, KNM-ER 1813, KNM-ER 3733, and La Ferrassie 1. AL 288-1 (Lucy) is a catalog record with no mesh. The fossil is a partial skeleton and the cranium is fragmentary, so the app does not substitute a complete skull. Specimens can be filtered by search text, type, or user-defined collections, tagged or untagged, and switched between archived original and working-copy meshes. Import copies a GLB, GLTF (including local relative companion buffers, rejecting remote URLs), STL, OBJ, or Draco (`.drc`) file into the application data directory; an optional sidecar JSON can be dropped alongside a mesh or attached during inspection. A later decimation or export does not modify the archived original copy. Reconstruction status on import is the importer’s declaration. The app does not inspect a file and decide that it is an original scan.
 
 ![Library catalog, including Lucy with no mesh](docs/images/library.png)
 
 ## Settings
 
-Graphics reads what WebGL and the browser actually expose: the renderer string, the maximum texture size, `navigator.deviceMemory`, and `navigator.hardwareConcurrency` when those values exist. This session reported an Apple GPU renderer string, maximum texture size 16384, and eight hardware threads. Device memory was not exposed, and video memory is not estimated. Quality presets change the canvas pixel ratio. Screen-space ambient occlusion is not implemented. Studio, raking, and neutral lights are the inspection lighting.
+Graphics reads what WebGL and the browser actually expose (releasing the probe context immediately): the renderer string, the maximum texture size, `navigator.deviceMemory`, and `navigator.hardwareConcurrency` when those values exist. Video memory is not estimated. Quality presets change the canvas pixel ratio across all 3D workspaces, and viewports render on demand rather than spinning continuously while idle. Screen-space ambient occlusion is not implemented. Studio, raking, and neutral lights are the inspection lighting.
 
-Storage shows the live database path for this operating-system account. Backup copies that database. Restore writes a pre-restore copy first. A database that fails to open is quarantined and a fresh one is created; the recovery note is shown here.
+Storage shows the live database path for this operating-system account. Backup copies that database with unique timestamped filenames. Restore verifies `PRAGMA integrity_check` and schema presence before writing a pre-restore safety copy, restoring, and applying any needed migrations. A database that fails to open is quarantined and a fresh one is created; the recovery note is shown here. Custom OpenAI-compatible endpoints can be saved, edited explicitly, or removed; the built-in LM Studio and Ollama entries stay available to reconfigure.
 
 ![Settings with the reported WebGL strings, local database path, and AI endpoints](docs/images/settings.png)
 
@@ -80,30 +80,32 @@ The Morphometrics workspace runs on landmarks you place and on analyses already 
 - **Templates.** The bundled cranial template (`template-cranial-fixed`) copies the landmark definitions. Bilateral landmarks are stored as left and right keys. Class defaults to fixed.
 - **Missing landmarks.** A landmark that was not placed is missing. Partial Procrustes uses only landmarks present on every selected specimen. Missing coordinates are not estimated and are not filled with a mean.
 - **Procrustes.** Partial GPA (`partial-gpa-1`) centers each configuration, divides by centroid size, rotates to the current mean with reflection rejected, and iterates. Centroid size is reported beside the shape distances. Shape distance is the distance after size removal. Two specimens are the minimum. There is no p-value.
-- **Shape space.** PCA (`pca-svd-1`) needs a stored GPA and at least three specimens. The scatter is PC1 against PC2. A slider rebuilds the landmark configuration as the mean plus or minus a multiple of one component, limited to three standard deviations. That configuration is labeled as a statistical shape. It is not a fossil and not an ancestor. Samples under five specimens carry a warning. The app does not report a p-value for a small sample.
-- **Curves.** Sliding (`curve-tangent-slide-1`) moves a curve or surface semilandmark along a curve you pick on the mesh. A fixed landmark is refused. Saving a slide stores the previous coordinates.
-- **Surfaces.** Nearest-point distance (`grid-nearest-1`) samples up to 8,000 points on a grid. The reported mean, RMS, and maximum are geometric residuals. They are not a biological difference. Signed distance is used when normals are available and consistent. A mesh without normals is warned about in inspection.
-- **History.** Each run is a row in `morphometric_analyses`. JSON export writes that stored result. The AI tools read the latest stored row of the requested kind, or they return an explicit “not stored” payload.
+- **Shape space.** PCA (`pca-svd-1`) needs a stored GPA and at least three specimens. The scatter is PC1 against PC2. A component selector and slider rebuild the landmark configuration as the mean plus or minus a multiple of the chosen component, limited to three standard deviations. That configuration is labeled as a statistical shape. It is not a fossil and not an ancestor. Samples under five specimens carry a warning. The app does not report a p-value for a small sample.
+- **Curves.** Sliding (`curve-tangent-slide-1`) moves a curve or surface semilandmark along a multi-segment curve you pick on the mesh. A fixed landmark is refused. Saving a slide stores the previous coordinates and refreshes the specimen state.
+- **Surfaces.** Nearest-point distance (`grid-nearest-1`) samples up to 8,000 points on a grid (2,500 vertices per mesh in the UI). The reported mean, RMS, and maximum are geometric residuals. They are not a biological difference. Signed distance is computed when target vertex normals are present and consistent. A mesh without normals is warned about in inspection.
+- **History.** Each run is a row in `morphometric_analyses` and can be reopened in Procrustes, Shape, or Surface views. JSON export writes that stored result. The AI tools read the latest stored row of the requested kind, or they return an explicit “not stored” payload.
 
 There is no thin-plate-spline warp of a fossil mesh. Curve sliding is a tangent projection along the curve you picked, not a full bending-energy slide. Regional segmentation is not a separate mesh partitioner.
 
 ## Run
 
-Linux packages used by the webview: `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, and a functioning display. Windows needs WebView2 and the MSVC linker. macOS uses WKWebView. This tree has been compiled on Linux only. Windows and macOS installers have not been produced here.
+Linux packages used by the webview: `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, and a functioning display. Windows needs WebView2 and the MSVC linker. macOS uses WKWebView. This tree has been compiled and smoke-tested on Linux only (`npx tauri build --no-bundle`); Windows and macOS installers have not been produced here. Note that `src-tauri/tauri.conf.json` currently keeps the identifier `lab.hominin.app` to preserve existing local data directories, which Tauri flags as conflicting with macOS `.app` bundle conventions if macOS bundling is enabled later.
 
 ```bash
 npm install
 npm test
+npm run build
 npm run tauri dev
 ```
 
-Rust tests:
+Rust tests and static checks:
 
 ```bash
 cargo test --manifest-path src-tauri/Cargo.toml --lib
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 ```
 
-`src-tauri/Cargo.toml` declares its own `[workspace]` so Cargo does not fold this app into a parent workspace. The Rust tests cover centroid size, removal of a known rotation and translation, a scaled copy whose shape distance collapses while size stays in the centroid-size ratio, a missing landmark that is not estimated, PCA on one axis of shape change, curve sliding that stays on the curve, and a known surface offset.
+`src-tauri/Cargo.toml` declares its own `[workspace]` so Cargo does not fold this app into a parent workspace. The 37 Rust tests cover centroid size, GPA rotation/scale invariance (including 180°-rotated pairs), missing landmarks that are not imputed, PCA and deformation, multi-segment curve sliding, signed surface distances, spatially indexed ICP, mesh format inspection (GLB/glTF/STL/OBJ/Draco), PDF transliteration/wrapping, path and symlink traversal protection, database corruption quarantine, processed working copies, phylogeny view normalization, and Unicode FTS search. The 17 TypeScript tests cover named measurements, geological timeline scaling, expanding-shell nearest-point distances, world-vs-local mesh sampling, alignment-aware heatmaps, cluster decimation, GPU resource disposal, and graphics preset resolution.
 
 ## Data location
 

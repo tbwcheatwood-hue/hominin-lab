@@ -94,13 +94,9 @@ pub fn references_csv(db: &Db, paths: &AppPaths, destination: &Path) -> AppResul
 }
 
 pub fn copy_mesh(db: &Db, paths: &AppPaths, mesh_id: &str, destination: &Path) -> AppResult<String> {
-    let specimens = db.specimens(paths)?;
-    let mesh = specimens
-        .iter()
-        .flat_map(|specimen| specimen.meshes.iter())
-        .find(|mesh| mesh.id == mesh_id)
-        .ok_or_else(|| "That mesh is not in the library.".to_string())?;
-    let bytes = fs::read(&mesh.absolute_path).map_err(|err| format!("Could not read the archived mesh: {err}"))?;
+    let mesh = db.mesh_by_id(paths, mesh_id)?;
+    let source = paths.resolve_relative(&mesh.relative_path)?;
+    let bytes = fs::read(&source).map_err(|err| format!("Could not read the archived mesh: {err}"))?;
     write_bytes(paths, destination, &bytes, false, true)
 }
 
@@ -162,6 +158,37 @@ fn report_lines(specimen: &SpecimenDto) -> Vec<String> {
         ));
     }
     lines.push(String::new());
+    lines.push("Landmarks".into());
+    let placed_landmarks: Vec<_> = specimen.landmarks.iter().filter(|lm| lm.placed).collect();
+    if placed_landmarks.is_empty() {
+        lines.push("No landmarks have been placed.".into());
+    } else {
+        for landmark in placed_landmarks {
+            lines.push(format!(
+                "- {} ({}, {}): ({}, {}, {}) [{}]",
+                landmark.name,
+                landmark.side,
+                landmark.landmark_class,
+                fmt_opt(landmark.x),
+                fmt_opt(landmark.y),
+                fmt_opt(landmark.z),
+                landmark.placement_method
+            ));
+        }
+    }
+    if !specimen.annotations.is_empty() {
+        lines.push(String::new());
+        lines.push("Notes".into());
+        for note in &specimen.annotations {
+            lines.push(format!(
+                "- [{}] {}: {}",
+                note.kind,
+                note.title.as_deref().unwrap_or("Untitled"),
+                note.body
+            ));
+        }
+    }
+    lines.push(String::new());
     lines.push("Certainty".into());
     lines.push(specimen.certainty_notes.clone().unwrap_or_else(|| "None stored.".into()));
     lines
@@ -215,7 +242,7 @@ pub fn pdf_bytes(lines: &[String]) -> Vec<u8> {
     objects.push(format!("<< /Type /Pages /Count {} /Kids [{kids}] >>", pages.len()).into_bytes());
     let mut ordered: Vec<Vec<u8>> = vec![objects[0].clone(), objects[1].clone()];
     let mut extras = Vec::new();
-    for ((page_id, page), (content_id, content)) in page_objects.into_iter().zip(content_objects.into_iter()) {
+    for ((page_id, page), (content_id, content)) in page_objects.into_iter().zip(content_objects) {
         extras.push((page_id, page.into_bytes()));
         extras.push((content_id, content));
     }
@@ -257,13 +284,43 @@ fn pdf_stream(page: &str) -> Vec<u8> {
 }
 
 fn pdf_escape(text: &str) -> String {
-    text.chars()
-        .map(|ch| match ch {
-            '\\' | '(' | ')' => format!("\\{ch}"),
-            ch if ch.is_ascii() => ch.to_string(),
-            _ => "?".into(),
-        })
-        .collect()
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '\\' | '(' | ')' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            '\u{2013}' => out.push('-'),
+            '\u{2014}' => out.push_str("--"),
+            '\u{2018}' | '\u{2019}' => out.push('\''),
+            '\u{201C}' | '\u{201D}' => out.push('"'),
+            '\u{2026}' => out.push_str("..."),
+            '\u{00B7}' => out.push_str(" - "),
+            '\u{00B3}' => out.push_str("^3"),
+            '\u{00B2}' => out.push_str("^2"),
+            '\u{00B1}' => out.push_str("+/-"),
+            '\u{00D7}' => out.push('x'),
+            '\u{00B0}' => out.push_str(" deg"),
+            '\u{00E0}' | '\u{00E1}' | '\u{00E2}' | '\u{00E3}' | '\u{00E4}' | '\u{00E5}' => out.push('a'),
+            '\u{00C0}' | '\u{00C1}' | '\u{00C2}' | '\u{00C3}' | '\u{00C4}' | '\u{00C5}' => out.push('A'),
+            '\u{00E7}' => out.push('c'),
+            '\u{00C7}' => out.push('C'),
+            '\u{00E8}' | '\u{00E9}' | '\u{00EA}' | '\u{00EB}' => out.push('e'),
+            '\u{00C8}' | '\u{00C9}' | '\u{00CA}' | '\u{00CB}' => out.push('E'),
+            '\u{00EC}' | '\u{00ED}' | '\u{00EE}' | '\u{00EF}' => out.push('i'),
+            '\u{00CC}' | '\u{00CD}' | '\u{00CE}' | '\u{00CF}' => out.push('I'),
+            '\u{00F1}' => out.push('n'),
+            '\u{00D1}' => out.push('N'),
+            '\u{00F2}' | '\u{00F3}' | '\u{00F4}' | '\u{00F5}' | '\u{00F6}' => out.push('o'),
+            '\u{00D2}' | '\u{00D3}' | '\u{00D4}' | '\u{00D5}' | '\u{00D6}' => out.push('O'),
+            '\u{00F9}' | '\u{00FA}' | '\u{00FB}' | '\u{00FC}' => out.push('u'),
+            '\u{00D9}' | '\u{00DA}' | '\u{00DB}' | '\u{00DC}' => out.push('U'),
+            ch if (' '..='~').contains(&ch) => out.push(ch),
+            _ => out.push('?'),
+        }
+    }
+    out
 }
 
 fn wrap_ascii(text: &str, width: usize) -> Vec<String> {
@@ -273,7 +330,25 @@ fn wrap_ascii(text: &str, width: usize) -> Vec<String> {
     let mut lines = Vec::new();
     let mut current = String::new();
     for word in text.split_whitespace() {
-        if current.len() + word.len() + 1 > width && !current.is_empty() {
+        let word_len = word.chars().count();
+        if word_len > width {
+            if !current.is_empty() {
+                lines.push(std::mem::take(&mut current));
+            }
+            let mut chunk = String::new();
+            for ch in word.chars() {
+                chunk.push(ch);
+                if chunk.chars().count() == width {
+                    lines.push(std::mem::take(&mut chunk));
+                }
+            }
+            if !chunk.is_empty() {
+                current = chunk;
+            }
+            continue;
+        }
+        let current_len = current.chars().count();
+        if current_len + word_len + 1 > width && !current.is_empty() {
             lines.push(std::mem::take(&mut current));
         }
         if !current.is_empty() {
@@ -296,5 +371,19 @@ mod tests {
         let bytes = pdf_bytes(&["Hominin Lab".into(), "Sahelanthropus tchadensis".into()]);
         assert!(bytes.starts_with(b"%PDF-1.4"));
         assert!(bytes.windows(5).any(|window| window == b"%%EOF"));
+    }
+
+    #[test]
+    fn pdf_transliterates_unicode_and_wraps_long_tokens() {
+        let escaped = pdf_escape("Toumaï — 320–380 cm³ · Musée de l’Homme");
+        assert!(!escaped.contains('?'), "unexpected replacement in {escaped}");
+        assert!(escaped.contains("Toumai"));
+        assert!(escaped.contains("320-380 cm^3"));
+        assert!(escaped.contains("Musee"));
+
+        let long_word = "a".repeat(200);
+        let wrapped = wrap_ascii(&long_word, 95);
+        assert_eq!(wrapped.len(), 3);
+        assert!(wrapped.iter().all(|line| line.len() <= 95));
     }
 }

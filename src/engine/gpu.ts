@@ -35,12 +35,15 @@ export function detectGpu(): GpuReport {
   }
   const debug = gl.getExtension("WEBGL_debug_renderer_info") as { UNMASKED_RENDERER_WEBGL: number } | null;
   const renderer = debug ? String(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)) : null;
-  const webgl2 = gl instanceof WebGL2RenderingContext;
+  const maxTextureSize = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE));
+  const webgl2 = typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext;
+  const lose = gl.getExtension("WEBGL_lose_context") as { loseContext?: () => void } | null;
+  lose?.loseContext?.();
   return {
     webgl: true,
     version: webgl2 ? "WebGL 2" : "WebGL 1",
     renderer,
-    maxTextureSize: Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)),
+    maxTextureSize,
     deviceMemoryGb: deviceMemory(),
     hardwareConcurrency: navigator.hardwareConcurrency ?? null,
     suggested: suggestPreset(renderer, webgl2),
@@ -55,9 +58,18 @@ function deviceMemory(): number | null {
   return typeof value === "number" ? value : null;
 }
 
+export function resolvePreset(raw: unknown): GraphicsPreset {
+  if (raw === "low" || raw === "balanced" || raw === "high" || raw === "ultra") return raw;
+  return "balanced";
+}
+
 export function presetDpr(preset: GraphicsPreset): number {
   if (preset === "low") return 1;
   if (preset === "balanced") return 1.25;
   if (preset === "high") return 1.5;
   return 2;
+}
+
+export function resolveDpr(settings?: Record<string, unknown> | null): number {
+  return presetDpr(resolvePreset(settings?.graphics));
 }
